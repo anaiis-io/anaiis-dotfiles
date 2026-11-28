@@ -321,5 +321,6 @@
     "remoteControlAtStartup": false,
     "inputNeededNotifEnabled": true,
     "agentPushNotifEnabled": true,
-    "theme": "dark"
+    "theme": "dark",
+    "cleanupPeriodDays": 90
 }
