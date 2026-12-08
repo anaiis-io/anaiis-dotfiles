@@ -249,7 +249,7 @@ fi
 if grep -qE '\bbws\b.*[[:space:]]secret[[:space:]]+(get|list|create|edit|update|delete)\b' <<<"$GUARD_STR" \
 	|| grep -qE '\bbws[[:space:]]+run\b.*([[:space:]]|["'"'"';&|(])(printenv|env|export[[:space:]]+-p|declare[[:space:]]+-x)([[:space:]]|["'"'"';&|)]|$)' <<<"$GUARD_STR"; then
 	log_secret_block "bash-guard:bws-secret" "$CMD"
-	printf 'BLOCK: bws would print or change secret values. Use `bws project list|get` for names, or ask the user to run it.\n' >&2
+	printf 'BLOCK: bws would print or change secret values. Use bws project list or get for names, or ask the user to run it.\n' >&2
 	exit 2
 fi
 
