@@ -128,7 +128,6 @@
         "defaultMode": "bypassPermissions",
         "disableAutoMode": "disable"
     },
-    "model": "opus",
     "skillOverrides": {
         "dbt:configuring-dbt-mcp-server": "user-invocable-only",
         "dbt:working-with-dbt-mesh": "off"
@@ -315,11 +314,6 @@
                 "source": "github",
                 "repo": "typesafe-ai/skills"
             }
-        }
-    },
-    "modelSettings": {
-        "claude-opus-5-5": {
-            "effortLevel": "high"
         }
     },
     "tui": "fullscreen",
