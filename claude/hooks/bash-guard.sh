@@ -241,6 +241,18 @@ if $ENV_DUMP \
 	exit 2
 fi
 
+# ── Secrets: Bitwarden Secrets Manager (bws) ────────────────────────────────
+# `bws secret get|list|create|edit` print secret values, and a pipe to jq does not help: the value
+# is already in the tool result when the filter is wrong or empty. `delete` is destructive.
+# `project list|get` print names only and stay allowed. `bws run` injects secrets into a child,
+# so a child that prints the environment is a dump. The scan is word-based like the rest of this file.
+if grep -qE '\bbws\b.*[[:space:]]secret[[:space:]]+(get|list|create|edit|update|delete)\b' <<<"$GUARD_STR" \
+	|| grep -qE '\bbws[[:space:]]+run\b.*([[:space:]]|["'"'"';&|(])(printenv|env|export[[:space:]]+-p|declare[[:space:]]+-x)([[:space:]]|["'"'"';&|)]|$)' <<<"$GUARD_STR"; then
+	log_secret_block "bash-guard:bws-secret" "$CMD"
+	printf 'BLOCK: bws would print or change secret values. Use bws project list or get for names, or ask the user to run it.\n' >&2
+	exit 2
+fi
+
 # ── Secrets: language-level environment dumps ───────────────────────────────
 # Data-calibrated against tests/fixtures/env-dump/{malicious,benign}.txt (see
 # calibrate.sh): blocks full/untargeted dumps (os.environ printed or dict()'d,

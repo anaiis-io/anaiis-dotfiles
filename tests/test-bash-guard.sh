@@ -1063,6 +1063,22 @@ assert_state "7n.15 a mkdir alias that starts with its own name stays: -p from t
 	"rc=$RC made=$([ -d "$E_SCRATCH/al-deep/x/y" ] && echo yes || echo no)"
 E_PRE=""
 
+echo "# 8. bws: secret subcommands print values, project subcommands print names"
+assert_block "8.1 bws secret get prints a value" "bws secret get 1234" "BLOCK"
+assert_block "8.2 bws secret list prints values, even when piped to jq length" 'bws secret list "$id" --output json | jq length' "BLOCK"
+assert_block "8.3 bws secret behind direnv exec still blocks" "direnv exec . bws secret list abc" "BLOCK"
+assert_block "8.4 bws global flag before the subcommand still blocks" "bws --output json secret get abc" "BLOCK"
+assert_block "8.5 bws secret inside bash -c still blocks" "direnv exec . bash -c 'bws secret list \"\$id\" | jq length'" "BLOCK"
+assert_block "8.6 bws secret create echoes the value" "bws secret create KEY VALUE abc" "BLOCK"
+assert_block "8.7 bws secret edit echoes the value" "bws secret edit abc --value x" "BLOCK"
+assert_block "8.8 bws secret delete is destructive" "bws secret delete abc" "BLOCK"
+assert_block "8.9 bws run with env prints injected secrets" "bws run --project-id abc -- 'env'" "BLOCK"
+assert_block "8.10 bws run with printenv prints injected secrets" "bws run -- printenv" "BLOCK"
+assert_allow "8.11 bws project list prints names only" "bws project list --output json | jq -r '.[].name'"
+assert_allow "8.12 bws project get prints names only" 'bws project get "$id" --output json | jq -r .name'
+assert_allow "8.13 bws run with a targeted command is the sanctioned path" "bws run --project-id abc -- 'test -n \"\$X\" && cmd'"
+assert_allow "8.14 the words bws secret in a commit message are not a command" "git commit -m 'block bws secret get in the guard'"
+
 if [ -n "${COV:-}" ]; then
 	cov_end
 	COV_VERBOSE=1 cov_report "$GUARD"
