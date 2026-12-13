@@ -1,232 +1,89 @@
 #!/usr/bin/env bash
-# tests/test-stop-hook-git-check.sh -- verify stop-hook-git-check.sh
-#
-# Confirms: exits 0 on a dirty repo with no remote; exits 2 for uncommitted
-# changes; exits 2 for untracked files; exits 2 for unpushed commits;
-# exits 0 when up to date with remote; recursion guard exits 0 immediately
-# even on a dirty tree; every blocking [git] message carries the
-# "reply only: Ok" directive inline.
-#
-# Exit 0 if all tests pass; non-zero on any failure.
+# Exercise the Stop hook against a disposable Git repository.
+set -euo pipefail
 
-set -u
-
-REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-HOOK="$REPO_DIR/claude/hooks/stop-hook-git-check.sh"
-
-PASS=0
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/fresh-home.sh
+source "$ROOT/tests/lib/fresh-home.sh"
+test_home="$(fresh_home_new "$ROOT")"
+trap 'rm -rf -- "$test_home"' EXIT
+export HOME="$test_home"
+HOOK="$HOME/.claude/hooks/stop-hook-git-check.sh"
+DEFAULT_STOP='{"stop_hook_active":false,"permission_mode":"default"}'
 FAIL=0
 
-pass() {
-	printf '  PASS  %s\n' "$1"
-	PASS=$((PASS + 1))
+valid_feedback() {
+	local file="$1"
+	grep -Fq '[git] uncommitted changes' "$file" \
+		&& grep -Fiq 'commit only completed work from this task' "$file" \
+		&& grep -Fiq 'leave unrelated edits untouched' "$file" \
+		&& grep -Fiq 'do not push' "$file" \
+		&& grep -Fiq 'does not answer a pending question' "$file" \
+		&& ! grep -Fiq 'reply only' "$file"
 }
 
-fail() {
-	printf '  FAIL  %s\n' "$1"
+check_stop() {
+	local label="$1" expected="$2" input="${3-$DEFAULT_STOP}" status=0
+	bash "$HOOK" <<<"$input" >"$HOME/out" 2>"$HOME/err" || status=$?
+	if [[ "$status" != "$expected" || -s "$HOME/out" ]]; then
+		printf 'FAIL %s (got exit %s, expected %s, or unexpected stdout)\n' "$label" "$status" "$expected"
+	elif [[ "$expected" == 0 && -s "$HOME/err" ]]; then
+		printf 'FAIL %s (unexpected feedback)\n' "$label"
+	elif [[ "$expected" == 2 ]] && ! valid_feedback "$HOME/err"; then
+		printf 'FAIL %s (missing or conflicting instructions)\n' "$label"
+	else
+		printf 'PASS %s\n' "$label"
+		return
+	fi
 	FAIL=$((FAIL + 1))
 }
 
-assert_exit() {
-	local label="$1" want="$2"
-	local json="$3" dir="$4"
-	local got
-	got=$(
-		cd "$dir" && printf '%s' "$json" | bash "$HOOK" 2>/dev/null
-		echo $?
-	)
-	if [ "$got" = "$want" ]; then
-		pass "$label"
-	else
-		fail "$label (got exit=$got, want $want)"
-	fi
+cd "$HOME"
+check_stop "outside a repository" 0
+git init -q -b main repo
+cd repo
+git config user.name "Stop test"
+git config user.email "test@test.com"
+printf 'initial\n' >tracked
+git add tracked
+git commit -qm "initial"
+printf 'edit\n' >>tracked
+check_stop "tracked changes without a remote" 0
+
+# Create local tracking refs without contacting a remote.
+git remote add origin "$HOME/remote.git"
+git update-ref refs/remotes/origin/main HEAD
+git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
+check_stop "unstaged tracked change" 2
+check_stop "plan mode with tracked changes" 0 '{"stop_hook_active":false,"permission_mode":"plan"}'
+check_stop "empty input" 0 ''
+check_stop "invalid JSON" 0 '{"stop_hook_active":invalid}'
+check_stop "missing recursion flag" 0 '{}'
+check_stop "null recursion flag" 0 '{"stop_hook_active":null}'
+check_stop "string recursion flag" 0 '{"stop_hook_active":"false"}'
+check_stop "numeric recursion flag" 0 '{"stop_hook_active":0}'
+check_stop "recursion with pending work" 0 '{"stop_hook_active":true}'
+git add tracked
+check_stop "staged change" 2
+check_stop "plan mode with staged changes" 0 '{"stop_hook_active":false,"permission_mode":"plan"}'
+git commit -qm "local work"
+check_stop "unpushed commit on a tracked branch" 0
+git checkout -qb local-only
+check_stop "no matching remote branch" 0
+git update-ref refs/remotes/origin/local-only HEAD
+check_stop "clean branch at remote tip" 0
+printf 'local\n' >untracked
+check_stop "untracked files alone" 0
+git add untracked
+before="$(git write-tree)"
+check_stop "new file staged for commit" 2
+[[ "$(git write-tree)" == "$before" && "$(git rev-parse HEAD)" == "$(git rev-parse origin/local-only)" ]] || {
+	echo "FAIL hook changed the index or HEAD"
+	exit 1
 }
+git commit -qm "new file"
+git update-ref refs/remotes/origin/local-only HEAD
+printf '## Deferred\nReview later\n' >"$HOME/.claude/coderabbit-deferred.md"
+check_stop "deferred review alone" 0
 
-# Every [git] status line must carry the reply directive inline, so the
-# terse-reply rule holds even in a session where rules/git.md wasn't loaded.
-assert_stderr_has_reply_directive() {
-	local label="$1" dir="$2" json="$3"
-	local stderr_out
-	stderr_out=$(cd "$dir" && printf '%s' "$json" | bash "$HOOK" 2>&1 >/dev/null)
-	case "$stderr_out" in
-		*"reply only: Ok"*) pass "$label" ;;
-		*) fail "$label (stderr missing reply directive: $stderr_out)" ;;
-	esac
-}
-
-CLEAN_INPUT='{"stop_hook_active":false}'
-ACTIVE_INPUT='{"stop_hook_active":true}'
-
-# Helper: create a local repo with a bare remote and a tracking branch.
-# Stdout/stderr suppressed so they don't contaminate read -r.
-setup_repo_with_remote() {
-	local base
-	base=$(mktemp -d)
-	local bare="$base/remote.git"
-	local local_repo="$base/local"
-
-	git init --bare "$bare" >/dev/null 2>&1
-	git clone "$bare" "$local_repo" >/dev/null 2>&1
-	(
-		cd "$local_repo" \
-			&& git config user.email "test@test.com" >/dev/null 2>&1 \
-			&& git config user.name "Test" >/dev/null 2>&1 \
-			&& printf 'init\n' >README.md \
-			&& git add README.md >/dev/null 2>&1 \
-			&& git commit -m "init" >/dev/null 2>&1 \
-			&& git push origin HEAD >/dev/null 2>&1
-	) >/dev/null 2>&1
-	printf '%s' "$local_repo"
-}
-
-# ── 2. Recursion guard ────────────────────────────────────────────────────────
-
-echo
-echo "--- 2. Recursion guard exits 0 immediately"
-
-TMP_BARE=$(mktemp -d)
-git init --bare "$TMP_BARE" >/dev/null 2>&1
-TMP_REPO=$(mktemp -d)
-git clone "$TMP_BARE" "$TMP_REPO" >/dev/null 2>&1
-# Dirty the tree so the recursion guard is the only path to exit 0.
-printf 'dirty\n' >"$TMP_REPO/untracked.txt"
-
-# Fails if the stop_hook_active early exit is removed from the hook: the
-# untracked file above then trips the untracked-files check and exits 2.
-got=$(
-	cd "$TMP_REPO" && printf '%s' "$ACTIVE_INPUT" | bash "$HOOK" 2>/dev/null
-	echo $?
-)
-if [ "$got" = "0" ]; then
-	pass "2.1 stop_hook_active=true exits 0"
-else
-	fail "2.1 stop_hook_active=true should exit 0 (got $got)"
-fi
-rm -rf "$TMP_BARE" "$TMP_REPO"
-
-# ── 3. No remote: exits 0 ─────────────────────────────────────────────────────
-
-echo
-echo "--- 3. Repo with no remote exits 0"
-
-NO_REMOTE=$(mktemp -d)
-(
-	cd "$NO_REMOTE" \
-		&& git init >/dev/null 2>&1 \
-		&& git config user.email "t@t.com" >/dev/null 2>&1 \
-		&& git config user.name "T" >/dev/null 2>&1 \
-		&& printf 'x\n' >f.txt \
-		&& git add f.txt >/dev/null 2>&1 \
-		&& git commit -m "init" >/dev/null 2>&1
-) >/dev/null 2>&1
-# Dirty the tracked file so the no-remote bail is the only path to exit 0.
-printf 'y\n' >>"$NO_REMOTE/f.txt"
-
-# Fails if the `git remote` empty-check bail is removed from the hook: the
-# modified tracked file then trips the uncommitted-changes check and exits 2.
-got=$(
-	cd "$NO_REMOTE" && printf '%s' "$CLEAN_INPUT" | bash "$HOOK" 2>/dev/null
-	echo $?
-)
-if [ "$got" = "0" ]; then
-	pass "3.1 dirty no-remote repo exits 0"
-else
-	fail "3.1 no-remote repo should exit 0 (got $got)"
-fi
-rm -rf "$NO_REMOTE"
-
-# ── 4. Uncommitted changes blocked ────────────────────────────────────────────
-
-echo
-echo "--- 4. Uncommitted changes blocked"
-
-DIRTY=$(setup_repo_with_remote)
-
-printf 'dirty\n' >>"$DIRTY/README.md"
-got=$(
-	cd "$DIRTY" && printf '%s' "$CLEAN_INPUT" | bash "$HOOK" 2>/dev/null
-	echo $?
-)
-if [ "$got" = "2" ]; then
-	pass "4.1 unstaged changes exit 2"
-else
-	fail "4.1 unstaged changes should exit 2 (got $got)"
-fi
-assert_stderr_has_reply_directive "4.2 uncommitted-changes message carries reply directive" "$DIRTY" "$CLEAN_INPUT"
-rm -rf "$(dirname "$DIRTY")"
-
-# ── 5. Untracked files blocked ────────────────────────────────────────────────
-
-echo
-echo "--- 5. Untracked files blocked"
-
-UNTRACKED=$(setup_repo_with_remote)
-
-printf 'new\n' >"$UNTRACKED/newfile.txt"
-got=$(
-	cd "$UNTRACKED" && printf '%s' "$CLEAN_INPUT" | bash "$HOOK" 2>/dev/null
-	echo $?
-)
-if [ "$got" = "2" ]; then
-	pass "5.1 untracked file exits 2"
-else
-	fail "5.1 untracked file should exit 2 (got $got)"
-fi
-assert_stderr_has_reply_directive "5.2 untracked-files message carries reply directive" "$UNTRACKED" "$CLEAN_INPUT"
-rm -rf "$(dirname "$UNTRACKED")"
-
-# ── 6. Unpushed commits blocked ───────────────────────────────────────────────
-
-echo
-echo "--- 6. Unpushed commits blocked"
-
-UNPUSHED=$(setup_repo_with_remote)
-
-(
-	cd "$UNPUSHED" \
-		&& git config user.email "t@t.com" >/dev/null 2>&1 \
-		&& git config user.name "T" >/dev/null 2>&1 \
-		&& printf 'extra\n' >extra.txt \
-		&& git add extra.txt >/dev/null 2>&1 \
-		&& git commit -m "unpushed" >/dev/null 2>&1
-) >/dev/null 2>&1
-
-got=$(
-	cd "$UNPUSHED" && printf '%s' "$CLEAN_INPUT" | bash "$HOOK" 2>/dev/null
-	echo $?
-)
-if [ "$got" = "2" ]; then
-	pass "6.1 unpushed commit exits 2"
-else
-	fail "6.1 unpushed commit should exit 2 (got $got)"
-fi
-assert_stderr_has_reply_directive "6.2 unpushed-commits message carries reply directive" "$UNPUSHED" "$CLEAN_INPUT"
-rm -rf "$(dirname "$UNPUSHED")"
-
-# ── 7. Clean repo with remote exits 0 ────────────────────────────────────────
-
-echo
-echo "--- 7. Clean repo up-to-date with remote exits 0"
-
-CLEAN=$(setup_repo_with_remote)
-
-got=$(
-	cd "$CLEAN" && printf '%s' "$CLEAN_INPUT" | bash "$HOOK" 2>/dev/null
-	echo $?
-)
-if [ "$got" = "0" ]; then
-	pass "7.1 clean up-to-date repo exits 0"
-else
-	fail "7.1 clean up-to-date repo should exit 0 (got $got)"
-fi
-rm -rf "$(dirname "$CLEAN")"
-
-# ── Summary ───────────────────────────────────────────────────────────────────
-
-echo
-echo "============================================================"
-echo "  Tests passed: $PASS"
-echo "  Tests failed: $FAIL"
-echo
-
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+exit "$FAIL"
