@@ -12,6 +12,16 @@ HOOK="$HOME/.claude/hooks/stop-hook-git-check.sh"
 DEFAULT_STOP='{"stop_hook_active":false,"permission_mode":"default"}'
 FAIL=0
 
+valid_feedback() {
+	local file="$1"
+	grep -Fq '[git] uncommitted changes' "$file" \
+		&& grep -Fiq 'commit only completed work from this task' "$file" \
+		&& grep -Fiq 'leave unrelated edits untouched' "$file" \
+		&& grep -Fiq 'do not push' "$file" \
+		&& grep -Fiq 'does not answer a pending question' "$file" \
+		&& ! grep -Fiq 'reply only' "$file"
+}
+
 check_stop() {
 	local label="$1" expected="$2" input="${3-$DEFAULT_STOP}" status=0
 	bash "$HOOK" <<<"$input" >"$HOME/out" 2>"$HOME/err" || status=$?
@@ -19,14 +29,7 @@ check_stop() {
 		printf 'FAIL %s (got exit %s, expected %s, or unexpected stdout)\n' "$label" "$status" "$expected"
 	elif [[ "$expected" == 0 && -s "$HOME/err" ]]; then
 		printf 'FAIL %s (unexpected feedback)\n' "$label"
-	elif [[ "$expected" == 2 ]] && {
-		! grep -Fq '[git] uncommitted changes' "$HOME/err" \
-			|| ! grep -Fiq 'commit only completed work from this task' "$HOME/err" \
-			|| ! grep -Fiq 'leave unrelated edits untouched' "$HOME/err" \
-			|| ! grep -Fiq 'do not push' "$HOME/err" \
-			|| ! grep -Fiq 'does not answer a pending question' "$HOME/err" \
-			|| grep -Fiq 'reply only' "$HOME/err"
-	}; then
+	elif [[ "$expected" == 2 ]] && ! valid_feedback "$HOME/err"; then
 		printf 'FAIL %s (missing or conflicting instructions)\n' "$label"
 	else
 		printf 'PASS %s\n' "$label"
