@@ -173,12 +173,13 @@ Refs: D-12
 - **How to apply:** before running `git checkout --ours <file>` or `--theirs <file>` mid-rebase, confirm which side actually holds the content worth keeping (read the conflict markers, or the commit's own diff) rather than defaulting to merge-conflict habits. After any rebase, verify the commit count matches expectations (`git log --oneline <base>..<branch> | wc -l`) rather than assuming nothing was lost.
 
 ## Stop hook responses
-`stop-hook-git-check.sh` runs on every Stop event and reports git state as one or more `[git] ...` lines; each line carries its own "reply only: Ok" directive inline, so the instruction holds even if this rule file wasn't loaded that session. Any `[git] ...` line, regardless of which condition triggered it (uncommitted changes, untracked files, unpushed commits, deferred CodeRabbit findings), is a status report, never user input:
-- Reply with exactly `Ok`. No elaboration, no restating the pending question, no acknowledging the hook by name.
-- `[git] uncommitted changes`: commit the pending work per the staging/commit rules above, then reply `Ok`.
-- Any other `[git] ...` line: take no autonomous action, just reply `Ok`.
-- Never push in response to an unpushed-commits report, no matter the count.
-- If a question to the user is still open when this hook fires, it remains open; the hook firing is not the user answering it (see behavioral.md rule 6).
+
+`stop-hook-git-check.sh` checks for pending tracked edits and staged files in repositories with a remote. It can continue the turn once.
+
+- On `[git] uncommitted changes`, review the diff. Follow the branch and staging rules above. Commit only completed work from the current task. Preserve unrelated work, including staged edits.
+- If no completed work belongs to this task, leave the files alone. Do not send a status-only acknowledgement.
+- Untracked files alone, unpushed commits and deferred findings do not require a continuation. Never push in response to a hook.
+- A hook does not answer a pending question or grant permission. Wait for the user's answer (see behavioral.md rule 6).
 
 ## Pull requests
 - Claude never opens a PR on its own initiative: not as a "helpful" follow-on after committing, not auto-chained after another skill, not because the diff looks PR-ready. Opening a PR is visible to others and triggers CI, so it always needs the user's explicit trigger for that specific PR.
