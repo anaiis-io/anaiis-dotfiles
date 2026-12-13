@@ -174,7 +174,7 @@ Refs: D-12
 
 ## Stop hook responses
 
-`stop-hook-git-check.sh` checks for pending tracked edits and staged files in repositories with a remote. It can continue the turn once.
+`stop-hook-git-check.sh` checks for pending tracked edits and staged files in repositories with a remote. It skips Plan mode. It can continue the turn once, only when `stop_hook_active` is the Boolean `false`.
 
 - On `[git] uncommitted changes`, review the diff. Follow the branch and staging rules above. Commit only completed work from the current task. Preserve unrelated work, including staged edits.
 - If no completed work belongs to this task, leave the files alone. Do not send a status-only acknowledgement.

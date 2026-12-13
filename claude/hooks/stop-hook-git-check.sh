@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 
-# A Stop hook can continue a turn only once. If the input cannot be
-# checked, let the turn finish.
-jq -e '.stop_hook_active != true' >/dev/null 2>&1 || exit 0
+# Only the first Stop outside Plan mode can request a review.
+jq -e '.stop_hook_active == false and .permission_mode != "plan"' >/dev/null 2>&1 || exit 0
 
 # Keep local-only repositories outside this check.
 [[ -n "$(git remote 2>/dev/null)" ]] || exit 0

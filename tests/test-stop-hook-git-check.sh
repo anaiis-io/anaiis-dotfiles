@@ -9,12 +9,12 @@ test_home="$(fresh_home_new "$ROOT")"
 trap 'rm -rf -- "$test_home"' EXIT
 export HOME="$test_home"
 HOOK="$HOME/.claude/hooks/stop-hook-git-check.sh"
+DEFAULT_STOP='{"stop_hook_active":false,"permission_mode":"default"}'
 FAIL=0
 
 check_stop() {
-	local label="$1" expected="$2" active="${3:-false}" status=0
-	printf '{"stop_hook_active":%s}\n' "$active" \
-		| bash "$HOOK" >"$HOME/out" 2>"$HOME/err" || status=$?
+	local label="$1" expected="$2" input="${3-$DEFAULT_STOP}" status=0
+	bash "$HOOK" <<<"$input" >"$HOME/out" 2>"$HOME/err" || status=$?
 	if [[ "$status" != "$expected" || -s "$HOME/out" ]]; then
 		printf 'FAIL %s (got exit %s, expected %s, or unexpected stdout)\n' "$label" "$status" "$expected"
 	elif [[ "$expected" == 0 && -s "$HOME/err" ]]; then
@@ -22,7 +22,9 @@ check_stop() {
 	elif [[ "$expected" == 2 ]] && {
 		! grep -Fq '[git] uncommitted changes' "$HOME/err" \
 			|| ! grep -Fiq 'commit only completed work from this task' "$HOME/err" \
+			|| ! grep -Fiq 'leave unrelated edits untouched' "$HOME/err" \
 			|| ! grep -Fiq 'do not push' "$HOME/err" \
+			|| ! grep -Fiq 'does not answer a pending question' "$HOME/err" \
 			|| grep -Fiq 'reply only' "$HOME/err"
 	}; then
 		printf 'FAIL %s (missing or conflicting instructions)\n' "$label"
@@ -50,10 +52,17 @@ git remote add origin "$HOME/remote.git"
 git update-ref refs/remotes/origin/main HEAD
 git symbolic-ref refs/remotes/origin/HEAD refs/remotes/origin/main
 check_stop "unstaged tracked change" 2
-check_stop "invalid recursion state" 0 invalid
-check_stop "recursion with pending work" 0 true
+check_stop "plan mode with tracked changes" 0 '{"stop_hook_active":false,"permission_mode":"plan"}'
+check_stop "empty input" 0 ''
+check_stop "invalid JSON" 0 '{"stop_hook_active":invalid}'
+check_stop "missing recursion flag" 0 '{}'
+check_stop "null recursion flag" 0 '{"stop_hook_active":null}'
+check_stop "string recursion flag" 0 '{"stop_hook_active":"false"}'
+check_stop "numeric recursion flag" 0 '{"stop_hook_active":0}'
+check_stop "recursion with pending work" 0 '{"stop_hook_active":true}'
 git add tracked
 check_stop "staged change" 2
+check_stop "plan mode with staged changes" 0 '{"stop_hook_active":false,"permission_mode":"plan"}'
 git commit -qm "local work"
 check_stop "unpushed commit on a tracked branch" 0
 git checkout -qb local-only
