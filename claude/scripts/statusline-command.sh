@@ -172,15 +172,20 @@ SLUG_FILE="${CACHE_BASE}-slug.txt"
 _now=$(date +%s 2>/dev/null || echo 0)
 
 # jq function: compute USD cost from token counts by model family.
-# Pricing per million tokens (list prices as of mid-2025):
-#   opus:   $15 in / $75 out / $18.75 cache-write / $1.50 cache-read
-#   sonnet: $3  in / $15 out / $3.75  cache-write / $0.30 cache-read
-#   haiku:  $0.80 in / $4 out / $1.00 cache-write / $0.08 cache-read
+# Pricing per million tokens, for the snapshots that bash/shared.bash pins (Anthropic list
+# prices, claude-api reference cached 2026-11-03). Cache write is 1.25x input (5-minute TTL).
+# Haiku's cache read is 0.1x input (derived; not listed). Haiku prompts over 100K cost more
+# ($0.50 in / $2.50 out); this table ignores that tier. Update it with each pin bump.
+#   fable 5.2:  $8   in / $40   out / $10    cache-write / $0.20 cache-read
+#   opus 5.5:   $4   in / $20   out / $5     cache-write / $0.20 cache-read
+#   sonnet 5.5: $2   in / $10   out / $2.50  cache-write / $0.10 cache-read
+#   haiku 5.5:  $0.10 in / $0.50 out / $0.125 cache-write / $0.01 cache-read
 _COST_JQ='
 def mcost(m; u):
-    ( if   (m | test("opus"))  then {i:15,   o:75,  cw:18.75, cr:1.50}
-      elif (m | test("haiku")) then {i:0.80, o:4,   cw:1.00,  cr:0.08}
-      else                          {i:3,    o:15,  cw:3.75,  cr:0.30}
+    ( if   (m | test("fable")) then {i:8,    o:40,   cw:10,    cr:0.20}
+      elif (m | test("opus"))  then {i:4,    o:20,   cw:5,     cr:0.20}
+      elif (m | test("haiku")) then {i:0.10, o:0.50, cw:0.125, cr:0.01}
+      else                          {i:2,    o:10,   cw:2.50,  cr:0.10}
       end ) as $p |
     ( ((u.input_tokens                // 0) * $p.i  +
        (u.output_tokens               // 0) * $p.o  +
