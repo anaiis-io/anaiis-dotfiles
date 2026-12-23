@@ -282,7 +282,8 @@
         "anaiis-meta@anaiis-plugins": true,
         "agent-skills@addy-agent-skills": true,
         "typesafe@typesafe-ai": true,
-        "ponytail@ponytail": true
+        "ponytail@ponytail": true,
+        "psyche@psyche": true
     },
     "extraKnownMarketplaces": {
         "ponytail": {
@@ -313,6 +314,13 @@
             "source": {
                 "source": "github",
                 "repo": "typesafe-ai/skills"
+            }
+        },
+        "psyche": {
+            "source": {
+                "source": "github",
+                "repo": "anaiis-io/psyche",
+                "ref": "v0.2.1"
             }
         }
     },
