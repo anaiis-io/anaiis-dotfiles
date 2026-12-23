@@ -12,7 +12,7 @@
 # Usage (spends a few cents):
 #   E2E=1 bash tests/e2e-model-alias.sh
 # Env:
-#   E2E_MODEL_A, E2E_MODEL_B  two cheap, valid model ids (defaults: claude-sonnet-5-5, claude-haiku-5-5)
+#   E2E_MODEL_A, E2E_MODEL_B  two cheap, valid model ids (defaults: claude-sonnet-5-6, claude-haiku-5-5)
 
 set -u
 
@@ -27,7 +27,7 @@ for tool in claude jq; do
 	}
 done
 
-A="${E2E_MODEL_A:-claude-sonnet-5-5}"
+A="${E2E_MODEL_A:-claude-sonnet-5-6}"
 B="${E2E_MODEL_B:-claude-haiku-5-5}"
 PASS=0
 FAIL=0
