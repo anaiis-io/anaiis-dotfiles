@@ -321,7 +321,7 @@
             "source": {
                 "source": "github",
                 "repo": "anaiis-io/psyche",
-                "ref": "v0.2.1"
+                "ref": "v0.3.0"
             }
         }
     },
