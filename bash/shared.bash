@@ -76,7 +76,7 @@ export ANTHROPIC_MODEL="opusplan"
 export ANTHROPIC_DEFAULT_FABLE_MODEL="claude-fable-5-2"
 export ANTHROPIC_DEFAULT_OPUS_MODEL="claude-opus-5-5"
 export ANTHROPIC_DEFAULT_SONNET_MODEL="claude-sonnet-5-5"
-export ANTHROPIC_DEFAULT_HAIKU_MODEL="claude-haiku-4-5"
+export ANTHROPIC_DEFAULT_HAIKU_MODEL="claude-haiku-5-5"
 
 # Ponytail level. Hook order: this variable, ~/.config/ponytail/config.json, "full".
 export PONYTAIL_DEFAULT_MODE="lite"
@@ -91,7 +91,7 @@ export CLAUDE_CODE_DISABLE_MOUSE_CLICKS="0"
 
 # Auto-compact at 60% of context (see rules/session.md). Leave the window unset:
 # Claude Code uses the active model's max (967K on Sonnet 5, Opus 5, Fable 5.2;
-# 200K on Haiku 4.5).
+# Haiku 5.5 also has a 1M window).
 export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE="60"
 
 # cost-guard.sh cap on general-purpose Agent spawns per session. Hooks inherit
