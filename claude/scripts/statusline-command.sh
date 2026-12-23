@@ -177,8 +177,8 @@ _now=$(date +%s 2>/dev/null || echo 0)
 # Haiku's cache read is 0.1x input (derived; not listed). Haiku prompts over 100K cost more
 # ($0.50 in / $2.50 out); this table ignores that tier. Update it with each pin bump.
 #   fable 5.2:  $8   in / $40   out / $10    cache-write / $0.20 cache-read
-#   opus 5.5:   $4   in / $20   out / $5     cache-write / $0.20 cache-read
-#   sonnet 5.5: $2   in / $10   out / $2.50  cache-write / $0.10 cache-read
+#   opus 5.6:   $4   in / $20   out / $5     cache-write / $0.20 cache-read
+#   sonnet 5.6: $2   in / $10   out / $2.50  cache-write / $0.10 cache-read
 #   haiku 5.5:  $0.10 in / $0.50 out / $0.125 cache-write / $0.01 cache-read
 _COST_JQ='
 def mcost(m; u):

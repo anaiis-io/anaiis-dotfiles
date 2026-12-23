@@ -78,3 +78,6 @@ brew "docker-buildx"
 brew "docker-compose"
 brew "opentofu"
 brew "openssl@3"
+cask "copilot-cli"
+brew "age"
+brew "libpq", pin: true

@@ -74,8 +74,8 @@ fi
 # Models. --model beats ANTHROPIC_MODEL. Each class pins one snapshot.
 export ANTHROPIC_MODEL="opusplan"
 export ANTHROPIC_DEFAULT_FABLE_MODEL="claude-fable-5-2"
-export ANTHROPIC_DEFAULT_OPUS_MODEL="claude-opus-5-5"
-export ANTHROPIC_DEFAULT_SONNET_MODEL="claude-sonnet-5-5"
+export ANTHROPIC_DEFAULT_OPUS_MODEL="claude-opus-5-6"
+export ANTHROPIC_DEFAULT_SONNET_MODEL="claude-sonnet-5-6"
 export ANTHROPIC_DEFAULT_HAIKU_MODEL="claude-haiku-5-5"
 
 # Ponytail level. Hook order: this variable, ~/.config/ponytail/config.json, "full".

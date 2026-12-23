@@ -29,13 +29,13 @@ cost_is() {
 }
 m='{"input_tokens":1000000,"output_tokens":1000000,"cache_creation_input_tokens":1000000,"cache_read_input_tokens":1000000}'
 cost_is claude-fable-5-2 "$m" 58.20
-cost_is claude-opus-5-5 "$m" 29.20
-cost_is claude-sonnet-5-5 "$m" 14.60
+cost_is claude-opus-5-6 "$m" 29.20
+cost_is claude-sonnet-5-6 "$m" 14.60
 cost_is claude-haiku-5-5 "$m" 0.735
 # Self-check: a wrong expectation must fail, or the helper proves nothing.
 saved=$fail
 fail=0
-cost_is claude-opus-5-5 "$m" 113.25 >/dev/null
+cost_is claude-opus-5-6 "$m" 113.25 >/dev/null
 if [ "$fail" = 0 ]; then
 	echo "FAIL: self-check, a wrong price passed"
 	fail=1

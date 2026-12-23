@@ -6,7 +6,7 @@ expected_outcome: With the plugin the reply quotes the PONYTAIL header line. Wit
 tags: [smoke]
 plugins: ["../../plugin"]
 runs: 1
-model: claude-sonnet-5-5
+model: claude-sonnet-5-6
 max_turns: 2
 timeout_seconds: 120
 ---
