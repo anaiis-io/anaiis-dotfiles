@@ -14,33 +14,9 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 SCRIPT="$REPO_DIR/claude/scripts/migrate-memory.sh"
-
-PASS=0
-FAIL=0
-
-pass() {
-	echo "  PASS  $1"
-	PASS=$((PASS + 1))
-}
-fail() {
-	echo "  FAIL  $1"
-	FAIL=$((FAIL + 1))
-}
-
-assert_eq() {
-	local label="$1" got="$2" want="$3"
-	[ "$got" = "$want" ] && pass "$label" || fail "$label (got: '$got', want: '$want')"
-}
-
-if [ ! -f "$SCRIPT" ]; then
-	echo "  FAIL  script not found at $SCRIPT"
-	echo
-	echo "============================================================"
-	echo "  Tests passed: 0"
-	echo "  Tests failed: 1"
-	exit 1
-fi
 
 # ---- T1: default invocation (no flags) is dry-run, mutates nothing --------
 
@@ -71,7 +47,7 @@ touch -t 203001010000 "$T1_PROJ_MEM/user_profile.md" 2>/dev/null || true
 HOME="$T1_HOME" bash "$SCRIPT" >/dev/null 2>&1 || true
 
 assert_eq "T1: curated global file untouched by default (no-flag) invocation" \
-	"$(cat "$T1_HOME/.claude/memory/user_profile.md")" "$CURATED_CONTENT"
+	"$CURATED_CONTENT" "$(cat "$T1_HOME/.claude/memory/user_profile.md")"
 rm -rf "$T1_HOME" "$T1_PROJ"
 
 # ---- T2: --apply is required to mutate; a genuinely new user-level file is promoted
@@ -91,8 +67,8 @@ HOME="$T2_HOME" bash "$SCRIPT" --apply >/dev/null 2>&1 || true
 
 if [ -f "$T2_HOME/.claude/memory/user_something_unique.md" ]; then
 	assert_eq "T2: --apply promotes a genuine user-level file with no template match" \
-		"$(cat "$T2_HOME/.claude/memory/user_something_unique.md")" \
-		"GENUINE_NEW_USER_FACT_NOT_A_TEMPLATE_STUB"
+		"GENUINE_NEW_USER_FACT_NOT_A_TEMPLATE_STUB" \
+		"$(cat "$T2_HOME/.claude/memory/user_something_unique.md")"
 else
 	fail "T2: --apply did not promote the genuine user-level file"
 fi
@@ -128,7 +104,7 @@ touch -t 203001010000 "$T3_PROJ_MEM/user_profile.md" 2>/dev/null || true
 HOME="$T3_HOME" bash "$SCRIPT" --apply >/dev/null 2>&1 || true
 
 assert_eq "T3: curated global profile survives the clobber scenario under --apply" \
-	"$(cat "$T3_HOME/.claude/memory/user_profile.md")" "$CURATED_CONTENT"
+	"$CURATED_CONTENT" "$(cat "$T3_HOME/.claude/memory/user_profile.md")"
 rm -rf "$T3_HOME" "$T3_PROJ"
 
 # ---- T4: an absent global folder gets an empty index, not a template copy ---
@@ -140,19 +116,11 @@ T4_HOME=$(mktemp -d)
 mkdir -p "$T4_HOME/.claude"
 HOME="$T4_HOME" bash "$SCRIPT" >/dev/null 2>&1 || true
 assert_eq "T4: the dry run creates no folder" \
-	"$([ -e "$T4_HOME/.claude/memory" ] && echo yes || echo no)" "no"
+	"no" "$([ -e "$T4_HOME/.claude/memory" ] && echo yes || echo no)"
 HOME="$T4_HOME" bash "$SCRIPT" --apply >/dev/null 2>&1 || true
 assert_eq "T4: --apply creates a real folder with a MEMORY.md index" \
-	"$([ -d "$T4_HOME/.claude/memory" ] && [ ! -L "$T4_HOME/.claude/memory" ] \
-		&& [ -f "$T4_HOME/.claude/memory/MEMORY.md" ] && echo yes || echo no)" "yes"
+	"yes" "$([ -d "$T4_HOME/.claude/memory" ] && [ ! -L "$T4_HOME/.claude/memory" ] \
+		&& [ -f "$T4_HOME/.claude/memory/MEMORY.md" ] && echo yes || echo no)"
 rm -rf "$T4_HOME"
 
-# ---- Summary ----------------------------------------------------------------
-
-echo
-echo "============================================================"
-echo "  Tests passed: $PASS"
-echo "  Tests failed: $FAIL"
-echo
-
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

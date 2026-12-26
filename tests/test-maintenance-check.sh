@@ -17,22 +17,10 @@ set -u
 unset HOOK_SEARCH_DIRS
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 HOOK="${HOOK:-$REPO_DIR/claude/hooks/maintenance-check.sh}"
 CLEAN_PLANS="$REPO_DIR/claude/scripts/clean-plans.sh"
-
-PASS=0
-FAIL=0
-
-assert_eq() {
-	local name="$1" expected="$2" actual="$3"
-	if [ "$expected" = "$actual" ]; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected: %s\n        got:      %s\n' "$name" "$expected" "$actual"
-		FAIL=$((FAIL + 1))
-	fi
-}
 
 # shellcheck source-path=SCRIPTDIR
 # shellcheck source=lib/fresh-home.sh
@@ -176,6 +164,4 @@ if [ -n "${COV:-}" ]; then
 	cov_report "$HOOK"
 fi
 
-echo ""
-echo "Results: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

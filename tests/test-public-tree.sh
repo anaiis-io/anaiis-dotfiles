@@ -15,25 +15,12 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 TERMS_FILE="${EMPLOYER_TERMS_FILE:-${XDG_CONFIG_HOME:-$HOME/.config}/anaiis-dotfiles/employer-terms.txt}"
 
 # This file lists the old repo and a planted address, so cases 1 and 2 skip it.
 SELF='tests/test-public-tree.sh'
-
-PASS=0
-FAIL=0
-
-assert_eq() {
-	local name="$1" expected="$2" actual="$3"
-	if [ "$expected" = "$actual" ]; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected: %s\n        actual:   %s\n' \
-			"$name" "${expected:-<none>}" "${actual:-<none>}"
-		FAIL=$((FAIL + 1))
-	fi
-}
 
 OLD_REPO='datasci-iopsy/anaiis-dotfiles'
 
@@ -152,5 +139,4 @@ assert_eq "4.4 NOTICE holds no placeholder" 0 "$(grep -c '[][<>]' "$REPO_DIR/NOT
 assert_eq "4.5 README.md has a License section that excludes the plugins" "yes" \
 	"$(sed -n '/^## License$/,/^## /p' "$REPO_DIR/README.md" | grep -q 'anaiis-plugins.*not part of this repo' && echo yes || echo no)"
 
-printf '\ntest-public-tree: %s passed, %s failed\n' "$PASS" "$FAIL"
-[ "$FAIL" -eq 0 ]
+summary

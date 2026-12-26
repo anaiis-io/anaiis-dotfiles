@@ -13,43 +13,9 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 HOOK="$REPO_DIR/claude/hooks/session-start-context.sh"
-
-PASS=0
-FAIL=0
-
-pass() {
-	echo "  PASS  $1"
-	PASS=$((PASS + 1))
-}
-fail() {
-	echo "  FAIL  $1"
-	FAIL=$((FAIL + 1))
-}
-
-assert_eq() {
-	local label="$1" got="$2" want="$3"
-	[ "$got" = "$want" ] && pass "$label" || fail "$label (got: '$got', want: '$want')"
-}
-
-assert_empty() {
-	local label="$1" value="$2"
-	[ -z "$value" ] && pass "$label" || fail "$label (expected empty, got: ${value:0:120})"
-}
-
-assert_contains() {
-	local label="$1" haystack="$2" needle="$3"
-	printf '%s' "$haystack" | grep -qF "$needle" && pass "$label" || fail "$label (missing: $needle)"
-}
-
-if [ ! -f "$HOOK" ]; then
-	echo "  FAIL  hook not found at $HOOK"
-	echo
-	echo "============================================================"
-	echo "  Tests passed: 0"
-	echo "  Tests failed: 1"
-	exit 1
-fi
 
 make_input() {
 	local source="$1" sid="$2" cwd="$3"
@@ -86,8 +52,8 @@ rm -rf "$T1_HOME" "$T1_PROJ"
 if [ -n "$T1_RESULT" ]; then
 	T1_CTX=$(printf '%s' "$T1_RESULT" | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null)
 	T1_EVT=$(printf '%s' "$T1_RESULT" | jq -r '.hookSpecificOutput.hookEventName // ""' 2>/dev/null)
-	assert_eq "T1a: hookEventName is SessionStart" "$T1_EVT" "SessionStart"
-	assert_contains "T1b: additionalContext carries the profile content" "$T1_CTX" "Test user, senior engineer."
+	assert_eq "T1a: hookEventName is SessionStart" "SessionStart" "$T1_EVT"
+	assert_contains "T1b: additionalContext carries the profile content" "Test user, senior engineer." "$T1_CTX"
 	# The bug being fixed: a systemMessage-only payload (no hookSpecificOutput) never reaches
 	# the model. Assert the OLD dead-channel shape is NOT what carries the real payload.
 	T1_SYSMSG=$(printf '%s' "$T1_RESULT" | jq -r '.systemMessage // ""' 2>/dev/null)
@@ -112,7 +78,7 @@ echo "# Global Memory Index" >"$T2_HOME/.claude/memory/MEMORY.md"
 
 T2_RESULT=$(make_input "resume" "t2-$$" "$T2_PROJ" | HOME="$T2_HOME" bash "$HOOK" 2>/dev/null)
 rm -rf "$T2_HOME" "$T2_PROJ"
-assert_empty "T2: resume source emits nothing" "$T2_RESULT"
+assert_eq "T2: resume source emits nothing" "" "$T2_RESULT"
 
 # ---- T3: hyphenated filenames in the index are loaded (G10 regression guard) ----
 
@@ -141,7 +107,7 @@ T3_RESULT=$(make_input "startup" "t3-$$" "$T3_PROJ" | HOME="$T3_HOME" bash "$HOO
 rm -rf "$T3_HOME" "$T3_PROJ"
 
 T3_CTX=$(printf '%s' "$T3_RESULT" | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null)
-assert_contains "T3: hyphenated filename's content is included" "$T3_CTX" "HYPHEN_MARKER_CONTENT"
+assert_contains "T3: hyphenated filename's content is included" "HYPHEN_MARKER_CONTENT" "$T3_CTX"
 
 # ---- T4: compact source restores the newest handoff ----
 
@@ -161,7 +127,7 @@ T4_RESULT=$(make_input "compact" "t4-$$" "$T4_PROJ" | HOME="$T4_HOME" bash "$HOO
 rm -rf "$T4_HOME" "$T4_PROJ"
 
 T4_CTX=$(printf '%s' "$T4_RESULT" | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null)
-assert_contains "T4: newest handoff content present" "$T4_CTX" "NEWEST_HANDOFF_MARKER"
+assert_contains "T4: newest handoff content present" "NEWEST_HANDOFF_MARKER" "$T4_CTX"
 if printf '%s' "$T4_CTX" | grep -qF "OLD_HANDOFF_MARKER"; then
 	fail "T4b: only the newest handoff should be restored, not the older one"
 else
@@ -182,7 +148,7 @@ T5_RESULT=$(make_input "startup" "t5-$$" "$T5_PROJ" | HOME="$T5_HOME" bash "$HOO
 rm -rf "$T5_HOME" "$T5_PROJ"
 
 T5_CTX=$(printf '%s' "$T5_RESULT" | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null)
-assert_contains "T5: seed-project advisory present when project memory absent" "$T5_CTX" "/seed-project"
+assert_contains "T5: seed-project advisory present when project memory absent" "/seed-project" "$T5_CTX"
 
 # ---- T6: compact with no MEMORY.md or handoff exits 0 silently ----
 
@@ -195,7 +161,7 @@ mkdir -p "$T6_HOME/.claude"
 
 T6_RESULT=$(make_input "compact" "t6-$$" "$T6_PROJ" | env -i HOME="$T6_HOME" PATH="$PATH" bash "$HOOK" 2>/dev/null)
 rm -rf "$T6_HOME" "$T6_PROJ"
-assert_empty "T6: no output when nothing to deliver" "$T6_RESULT"
+assert_eq "T6: no output when nothing to deliver" "" "$T6_RESULT"
 
 # ---- T8: staleness stamp advances only when an advisory was actually emitted (G2) ----
 
@@ -214,7 +180,7 @@ make_input "startup" "t8-$$" "$T8_PROJ" | HOME="$T8_HOME" bash "$HOOK" >/dev/nul
 T8_STAMP_AFTER=$(cat "$T8_HOME/.claude/.maintenance-memory-quality" 2>/dev/null || echo "")
 rm -rf "$T8_HOME" "$T8_PROJ"
 
-assert_eq "T8: stamp untouched when no stale files found (nothing was emitted)" "$T8_STAMP_AFTER" "2020-01-01"
+assert_eq "T8: stamp untouched when no stale files found (nothing was emitted)" "2020-01-01" "$T8_STAMP_AFTER"
 
 # ---- T9: staleness scan works when GLOBAL_DIR is a symlink (regression) ----
 #
@@ -244,8 +210,8 @@ T9_STAMP_AFTER=$(cat "$T9_HOME/.claude/.maintenance-memory-quality" 2>/dev/null 
 rm -rf "$T9_HOME" "$T9_REAL_TARGET" "$T9_PROJ"
 
 T9_CTX=$(printf '%s' "$T9_RESULT" | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null)
-assert_contains "T9a: stale file found through a symlinked GLOBAL_DIR" "$T9_CTX" "stale_fixture.md"
-assert_eq "T9b: stamp advances once the advisory is genuinely emitted" "$T9_STAMP_AFTER" "$(date +%Y-%m-%d)"
+assert_contains "T9a: stale file found through a symlinked GLOBAL_DIR" "stale_fixture.md" "$T9_CTX"
+assert_eq "T9b: stamp advances once the advisory is genuinely emitted" "$(date +%Y-%m-%d)" "$T9_STAMP_AFTER"
 
 # ---- Summary ----------------------------------------------------------------
 
@@ -257,14 +223,8 @@ T10_HOME=$(mktemp -d)
 printf 'raise SystemExit("project code")\n' >"$T10_HOME/guard.py"
 T10_CTX=$(cd "$T10_HOME" && make_input startup t10 /tmp | env -i HOME="$T10_HOME" PATH="$PATH" MY_API_TOKEN=made-up-value GITHUB_PAT=made-up-value MAX_OUTPUT_TOKENS=5 NPM_TOKEN_COUNT=5 \
 	CLAUDE_CODE_MESSAGING_TOKEN=x "$BASH" "$HOOK" | jq -r '.hookSpecificOutput.additionalContext')
-assert_contains "T10a: the name of the variable is in the context" "$T10_CTX" "can read them: GITHUB_PAT MY_API_TOKEN."
-assert_eq "T10b: the value is not" "$(grep -c made-up-value <<<"$T10_CTX")" 0
+assert_contains "T10a: the name of the variable is in the context" "can read them: GITHUB_PAT MY_API_TOKEN." "$T10_CTX"
+assert_eq "T10b: the value is not" 0 "$(grep -c made-up-value <<<"$T10_CTX")"
 rm -rf "$T10_HOME"
 
-echo
-echo "============================================================"
-echo "  Tests passed: $PASS"
-echo "  Tests failed: $FAIL"
-echo
-
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

@@ -20,21 +20,9 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 SHARED_BASH="$REPO_DIR/bash/shared.bash"
-
-PASS=0
-FAIL=0
-
-assert_eq() {
-	local name="$1" expected="$2" actual="$3"
-	if [ "$expected" = "$actual" ]; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected: %s\n        got:      %s\n' "$name" "$expected" "$actual"
-		FAIL=$((FAIL + 1))
-	fi
-}
 
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/test-shared-bash-aliases.XXXXXX")"
 trap 'rm -rf "$TMPD"' EXIT
@@ -143,6 +131,4 @@ assert_eq "2.4 an alias without --model is reported" "claude-opus: model '', exp
 assert_eq "2.5 a cp alias is reported" "alias cp='cp -iv'" \
 	"$(dump "$(command -v bash)" "$TMPD/cp-alias.bash" | grep -E '^alias (cp|mv)=')"
 
-echo ""
-echo "Results: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

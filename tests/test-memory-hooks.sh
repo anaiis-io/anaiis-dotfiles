@@ -9,42 +9,10 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 SEED_SCRIPT="$REPO_DIR/claude/scripts/seed-memory.sh"
 CLEANUP_SCRIPT="$REPO_DIR/claude/scripts/cleanup-sessions.py"
-
-PASS=0
-FAIL=0
-
-pass() {
-	echo "  PASS  $1"
-	PASS=$((PASS + 1))
-}
-
-fail() {
-	echo "  FAIL  $1"
-	FAIL=$((FAIL + 1))
-}
-
-assert_empty() {
-	local label="$1" value="$2"
-	[ -z "$value" ] \
-		&& pass "$label" \
-		|| fail "$label (expected empty, got: ${value:0:80})"
-}
-
-assert_file_exists() {
-	local label="$1" path="$2"
-	[ -f "$path" ] \
-		&& pass "$label" \
-		|| fail "$label (file not found: $path)"
-}
-
-assert_file_absent() {
-	local label="$1" path="$2"
-	[ ! -f "$path" ] \
-		&& pass "$label" \
-		|| fail "$label (file should not exist: $path)"
-}
 
 # ── B1: seed-memory.sh encoding parity ────────────────────────────────────────
 
@@ -92,16 +60,6 @@ rm -rf "$B1P_HOME" "$B1P_PROJ"
 
 echo
 echo "--- B2: cleanup-sessions.py --prune-markers"
-
-if [ ! -f "$CLEANUP_SCRIPT" ]; then
-	echo "  SKIP  cleanup-sessions.py not found at $CLEANUP_SCRIPT"
-	echo
-	echo "============================================================"
-	echo "  Tests passed: $PASS"
-	echo "  Tests failed: $FAIL"
-	echo
-	[ "$FAIL" -eq 0 ] && exit 0 || exit 1
-fi
 
 # B2-key: orphan markers removed; non-marker /tmp/ files untouched
 echo
@@ -156,12 +114,4 @@ assert_file_exists "B2-live-guard: marker with live JSONL preserved" "$LIVE_MARK
 rm -f "$LIVE_MARKER" "$LIVE_PROJ_DIR/${LIVE_SID}.jsonl"
 rmdir "$LIVE_PROJ_DIR"
 
-# ── Summary ───────────────────────────────────────────────────────────────────
-
-echo
-echo "============================================================"
-echo "  Tests passed: $PASS"
-echo "  Tests failed: $FAIL"
-echo
-
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

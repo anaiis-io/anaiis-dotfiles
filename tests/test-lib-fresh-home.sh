@@ -13,20 +13,8 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-
-PASS=0
-FAIL=0
-
-assert_eq() {
-	local name="$1" expected="$2" actual="$3"
-	if [ "$expected" = "$actual" ]; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected: %s\n        got:      %s\n' "$name" "$expected" "$actual"
-		FAIL=$((FAIL + 1))
-	fi
-}
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 
 yesno() {
 	if "$@"; then echo yes; else echo no; fi
@@ -106,9 +94,4 @@ if [ -z "${FRESH_HOME_INNER:-}" ]; then
 	assert_eq "5.2 it leaves nothing in TMPDIR" "" "$(ls -A "$LEFT")"
 fi
 
-echo
-echo "============================================================"
-echo "  Tests passed: $PASS"
-echo "  Tests failed: $FAIL"
-echo
-[ "$FAIL" -eq 0 ]
+summary

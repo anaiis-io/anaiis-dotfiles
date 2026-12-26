@@ -27,24 +27,12 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 INSTALLER="$REPO_DIR/claude/scripts/install-repo-hooks.sh"
 PRE_PUSH="$REPO_DIR/claude/hooks/repo-pre-push.sh"
 ENSURE="$REPO_DIR/claude/hooks/ensure-repo-hooks.sh"
 GH_HELPER="$REPO_DIR/claude/scripts/gh-noreply-address.sh"
-
-PASS=0
-FAIL=0
-
-assert_eq() {
-	local name="$1" expected="$2" actual="$3"
-	if [ "$expected" = "$actual" ]; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected: %s\n        actual:   %s\n' "$name" "$expected" "$actual"
-		FAIL=$((FAIL + 1))
-	fi
-}
 
 WORK=$(mktemp -d)
 trap 'rm -rf "$WORK"' EXIT
@@ -601,6 +589,4 @@ seed_dest "$M13" "$WORK/merge13-other.git" "$M13C2" refs/heads/feat7
 assert_eq "13.10 the same merge is rejected for a destination that lacks the legacy commit" rejected \
 	"$(try_push "$M13" "$WORK/merge13-other.git" feat7:refs/heads/feat7)"
 
-echo
-echo "=== Results: $PASS passed, $FAIL failed ==="
-[ "$FAIL" -eq 0 ]
+summary

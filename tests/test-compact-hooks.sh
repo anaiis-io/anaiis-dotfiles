@@ -15,45 +15,14 @@ set -euo pipefail
 # Resolve hooks through the repo, not ~/.claude/hooks: the symlink layer is
 # absent on a clean CI runner and the suite must not depend on it.
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 HOOK_DIR="$REPO_DIR/claude/hooks"
-PASS=0
-FAIL=0
-
 # ── Test helpers ──────────────────────────────────────────────────────────────
 
-pass() {
-	echo "  PASS  $1"
-	PASS=$((PASS + 1))
-}
-fail() {
-	echo "  FAIL  $1"
-	FAIL=$((FAIL + 1))
-}
-
-assert_file_exists() {
-	local label="$1" path="$2"
-	[ -f "$path" ] && pass "$label" || fail "$label, missing: $path"
-}
-
-assert_file_missing() {
-	local label="$1" path="$2"
-	[ ! -f "$path" ] && pass "$label" || fail "$label, should not exist: $path"
-}
-
-assert_contains() {
-	local label="$1" file="$2" pattern="$3"
-	grep -q "$pattern" "$file" 2>/dev/null && pass "$label" || fail "$label, pattern not found: '$pattern'"
-}
-
-assert_not_contains() {
-	local label="$1" file="$2" pattern="$3"
-	! grep -q "$pattern" "$file" 2>/dev/null && pass "$label" || fail "$label, unexpected pattern found: '$pattern'"
-}
-
-# Fixed-string variant: the needle may hold regex metacharacters (paths, `**`).
-assert_contains_fixed() {
-	local label="$1" file="$2" needle="$3"
-	grep -qF -- "$needle" "$file" 2>/dev/null && pass "$label" || fail "$label, text not found: '$needle'"
+# assert_matches <name> <file> <pattern>
+assert_matches() {
+	if grep -q "$3" "$2" 2>/dev/null; then pass "$1"; else fail "$1" "pattern not found: $3"; fi
 }
 
 # ── Test environment setup ────────────────────────────────────────────────────
@@ -118,15 +87,15 @@ test_pre_compact_creates_handoff() {
 	local expected_file
 	expected_file=$(ls "$TEST_MEMORY_DIR/handoffs"/handoff_*.md 2>/dev/null | head -1 || echo "")
 	assert_file_exists "handoff file created" "$expected_file"
-	assert_contains "trigger field present" "$expected_file" "Trigger.*manual"
+	assert_matches "trigger field present" "$expected_file" "Trigger.*manual"
 	local branch
 	branch=$(git -C "$TEST_CWD" branch --show-current)
 	# Fails if pre-compact.sh stops resolving the branch via git (e.g. always writes the "(not a git repo)" fallback).
-	assert_contains_fixed "branch field present" "$expected_file" "**Branch:** $branch"
+	assert_contains "branch field present" "**Branch:** $branch" "$(cat "$expected_file")"
 	# Fails if pre-compact.sh writes SESSION_SHORT or an empty value after the Session label instead of the full id.
-	assert_contains_fixed "session id present" "$expected_file" "**Session:** $TEST_SESSION_ID"
+	assert_contains "session id present" "**Session:** $TEST_SESSION_ID" "$(cat "$expected_file")"
 	# Fails if pre-compact.sh writes PROJECT_KEY (tr-encoded) or an empty value after the Project label instead of CWD.
-	assert_contains_fixed "project cwd present" "$expected_file" "**Project:** $TEST_CWD"
+	assert_contains "project cwd present" "**Project:** $TEST_CWD" "$(cat "$expected_file")"
 	teardown_test_env
 }
 
@@ -138,8 +107,8 @@ test_pre_compact_extracts_file_reads() {
 	# Hook writes to memory/handoffs/ with ISO timestamp filename
 	local handoff_file
 	handoff_file=$(ls "$TEST_MEMORY_DIR/handoffs"/handoff_*.md 2>/dev/null | head -1 || echo "")
-	assert_contains "Read tool path captured" "$handoff_file" "Read: /Users/test/anaiis-dotfiles/claude/settings.json"
-	assert_contains "Edit tool path captured" "$handoff_file" "Edit: /Users/test/anaiis-dotfiles/claude/rules/session.md"
+	assert_matches "Read tool path captured" "$handoff_file" "Read: /Users/test/anaiis-dotfiles/claude/settings.json"
+	assert_matches "Edit tool path captured" "$handoff_file" "Edit: /Users/test/anaiis-dotfiles/claude/rules/session.md"
 	teardown_test_env
 }
 
@@ -150,7 +119,7 @@ test_pre_compact_no_memory_md_side_effect() {
 	setup_test_env
 	run_pre_compact "manual"
 	run_pre_compact "auto"
-	assert_file_missing "MEMORY.md not touched by hook" "$TEST_MEMORY_DIR/MEMORY.md"
+	assert_file_absent "MEMORY.md not touched by hook" "$TEST_MEMORY_DIR/MEMORY.md"
 	teardown_test_env
 }
 
@@ -166,7 +135,7 @@ test_pre_compact_no_git_repo() {
 	local handoff_file
 	handoff_file=$(ls "$TEST_HOME/.claude/projects/$proj_key/memory/handoffs"/handoff_*.md 2>/dev/null | head -1 || echo "")
 	assert_file_exists "handoff created even without git" "$handoff_file"
-	assert_contains "no-git marker present" "$handoff_file" "not a git repo"
+	assert_matches "no-git marker present" "$handoff_file" "not a git repo"
 	rm -rf "$no_git_dir"
 	teardown_test_env
 }
@@ -188,7 +157,7 @@ test_pre_compact_no_transcript() {
 	local handoff_file
 	handoff_file=$(ls "$mem_dir/handoffs"/handoff_*.md 2>/dev/null | head -1 || echo "")
 	assert_file_exists "handoff created without transcript" "$handoff_file"
-	assert_contains "graceful fallback message" "$handoff_file" "no file reads detected"
+	assert_matches "graceful fallback message" "$handoff_file" "no file reads detected"
 	rm -rf "$empty_cwd"
 	teardown_test_env
 }
@@ -200,9 +169,9 @@ test_pre_compact_auto_trigger() {
 	run_pre_compact "auto"
 	local handoff_file
 	handoff_file=$(ls "$TEST_MEMORY_DIR/handoffs"/handoff_*.md 2>/dev/null | head -1 || echo "")
-	assert_contains "auto trigger recorded" "$handoff_file" "Trigger.*auto"
+	assert_matches "auto trigger recorded" "$handoff_file" "Trigger.*auto"
 	# MEMORY.md is not touched; verify the file was written to handoffs/
-	assert_file_missing "MEMORY.md not touched for auto trigger" "$TEST_MEMORY_DIR/MEMORY.md"
+	assert_file_absent "MEMORY.md not touched for auto trigger" "$TEST_MEMORY_DIR/MEMORY.md"
 	teardown_test_env
 }
 
@@ -276,11 +245,6 @@ test_pre_compact_memory_capped_at_five
 test_pre_compact_sanitizes_unsafe_session_id
 test_pre_compact_empty_cwd
 
-echo
-echo "═══════════════════════════════════════════════════════"
-printf " Results: %d passed, %d failed\n" "$PASS" "$FAIL"
-echo "═══════════════════════════════════════════════════════"
-
 # ── Manual verification scenarios ────────────────────────────────────────────
 cat <<'MANUAL'
 
@@ -317,4 +281,4 @@ SCENARIO 5: Auto-compact hook fires
 
 MANUAL
 
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

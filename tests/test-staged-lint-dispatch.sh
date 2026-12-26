@@ -9,11 +9,11 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 SCRIPTS="$REPO_DIR/claude/scripts"
 FIXTURES="$REPO_DIR/tests/fixtures/post-edit-lint"
 
-PASS=0
-FAIL=0
 WORK=""
 
 cleanup() {
@@ -22,42 +22,6 @@ cleanup() {
 trap cleanup EXIT
 
 WORK=$(mktemp -d)
-
-assert_exit() {
-	local name="$1" expected="$2" actual="$3"
-	if [ "$expected" = "$actual" ]; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected exit=%s, got %s\n' \
-			"$name" "$expected" "$actual"
-		FAIL=$((FAIL + 1))
-	fi
-}
-
-assert_contains() {
-	local name="$1" needle="$2" haystack="$3"
-	if printf '%s' "$haystack" | grep -qF -- "$needle"; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected to contain: %s\n        actual:   %s\n' \
-			"$name" "$needle" "$haystack"
-		FAIL=$((FAIL + 1))
-	fi
-}
-
-assert_empty() {
-	local name="$1" value="$2"
-	if [ -z "$value" ]; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected empty output, got:   %s\n' \
-			"$name" "$value"
-		FAIL=$((FAIL + 1))
-	fi
-}
 
 # Create a disposable git repo, stage the given file, run the given script,
 # return its exit code; output (stdout+stderr) captured to $RUN_OUTPUT.
@@ -122,17 +86,17 @@ if [[ -n "$SQLFMT" ]]; then
 	(cd "$local_repo" && SKIP_SQLFMT=1 bash "$SQLFMT_SCRIPT") >"$WORK/run.out" 2>&1
 	rc=$?
 	RUN_OUTPUT=$(cat "$WORK/run.out")
-	assert_exit "sqlfmt.5 SKIP_SQLFMT=1 exits 0" "0" "$rc"
+	assert_eq "sqlfmt.5 SKIP_SQLFMT=1 exits 0" "0" "$rc"
 	# Fails if sqlfmt-lint-staged.sh drops the SKIP_SQLFMT early exit: the staged dirty file then
 	# reaches the formatter and prints "[sqlfmt] Formatting 1 staged SQL file(s)...".
-	assert_empty "sqlfmt.5b SKIP_SQLFMT=1 prints nothing" "$RUN_OUTPUT"
+	assert_eq "sqlfmt.5b SKIP_SQLFMT=1 prints nothing" "" "$RUN_OUTPUT"
 else
 	echo "  SKIP  sqlfmt.1-5 sqlfmt not installed"
 fi
 
 # No staged SQL files exits 0
 run_empty "$SQLFMT_SCRIPT"
-assert_exit "sqlfmt.6 no staged SQL exits 0" "0" "$?"
+assert_eq "sqlfmt.6 no staged SQL exits 0" "0" "$?"
 
 # Missing tool exits 0 with notice
 DIRTY_SQL3=$(mktemp "$WORK/missing.XXXXXX.sql")
@@ -151,7 +115,7 @@ rc=$?
 RUN_OUTPUT=$(cat "$WORK/run.out")
 # Fails if the not-found branch turns fail-closed (exit 1) or the script runs an empty $SQLFMT
 # unguarded, which under set -e exits 127.
-assert_exit "sqlfmt.7 missing tool exits 0" "0" "$rc"
+assert_eq "sqlfmt.7 missing tool exits 0" "0" "$rc"
 # Fails if the not-found branch stops emitting the prefixed notice; bash's own
 # "command not found" no longer satisfies this needle.
 assert_contains "sqlfmt.8 missing tool prints notice" "[sqlfmt] sqlfmt not found" "$RUN_OUTPUT"
@@ -166,19 +130,19 @@ if command -v shfmt &>/dev/null; then
 	printf '#!/usr/bin/env bash\necho hello\n' >"$CLEAN_SH"
 	shfmt -w -i 0 -bn -ci "$CLEAN_SH" &>/dev/null
 	run_staged "$SHFMT_SCRIPT" "$CLEAN_SH" "clean.sh"
-	assert_exit "shfmt.1 clean file exits 0" "0" "$?"
+	assert_eq "shfmt.1 clean file exits 0" "0" "$?"
 
 	DIRTY_SH=$(mktemp "$WORK/dirty.XXXXXX.sh")
 	printf '#!/usr/bin/env bash\nif [ 1 ]; then\n  echo bad\n  fi\n' >"$DIRTY_SH"
 	run_staged "$SHFMT_SCRIPT" "$DIRTY_SH" "dirty.sh"
-	assert_exit "shfmt.2 dirty file exits 1" "1" "$?"
+	assert_eq "shfmt.2 dirty file exits 1" "1" "$?"
 	assert_contains "shfmt.3 dirty prints SKIP_SHFMT" "SKIP_SHFMT" "$RUN_OUTPUT"
 else
 	echo "  SKIP  shfmt.1-3 shfmt not installed"
 fi
 
 run_empty "$SHFMT_SCRIPT"
-assert_exit "shfmt.4 no staged sh exits 0" "0" "$?"
+assert_eq "shfmt.4 no staged sh exits 0" "0" "$?"
 
 # ── ruff ─────────────────────────────────────────────────────────────────────
 echo "# ruff staged-lint"
@@ -192,19 +156,19 @@ if [[ -n "$RUFF" ]]; then
 	CLEAN_PY=$(mktemp "$WORK/clean.XXXXXX.py")
 	printf 'x = 1\ny = 2\n' >"$CLEAN_PY"
 	run_staged "$RUFF_SCRIPT" "$CLEAN_PY" "clean.py"
-	assert_exit "ruff.1 clean file exits 0" "0" "$?"
+	assert_eq "ruff.1 clean file exits 0" "0" "$?"
 
 	DIRTY_PY=$(mktemp "$WORK/dirty.XXXXXX.py")
 	printf 'x=1\ny =  2\n' >"$DIRTY_PY"
 	run_staged "$RUFF_SCRIPT" "$DIRTY_PY" "dirty.py"
-	assert_exit "ruff.2 dirty file exits 1" "1" "$?"
+	assert_eq "ruff.2 dirty file exits 1" "1" "$?"
 	assert_contains "ruff.3 dirty prints SKIP_RUFF" "SKIP_RUFF" "$RUN_OUTPUT"
 else
 	echo "  SKIP  ruff.1-3 ruff not installed"
 fi
 
 run_empty "$RUFF_SCRIPT"
-assert_exit "ruff.4 no staged py exits 0" "0" "$?"
+assert_eq "ruff.4 no staged py exits 0" "0" "$?"
 
 # ── json ─────────────────────────────────────────────────────────────────────
 echo "# json staged-lint"
@@ -215,21 +179,18 @@ if command -v jq &>/dev/null; then
 	CLEAN_JSON=$(mktemp "$WORK/clean.XXXXXX.json")
 	printf '{\n    "a": 1\n}\n' >"$CLEAN_JSON"
 	run_staged "$JSON_SCRIPT" "$CLEAN_JSON" "clean.json"
-	assert_exit "json.1 clean file exits 0" "0" "$?"
+	assert_eq "json.1 clean file exits 0" "0" "$?"
 
 	DIRTY_JSON=$(mktemp "$WORK/dirty.XXXXXX.json")
 	printf '{"a":1}\n' >"$DIRTY_JSON"
 	run_staged "$JSON_SCRIPT" "$DIRTY_JSON" "dirty.json"
-	assert_exit "json.2 dirty file exits 1" "1" "$?"
+	assert_eq "json.2 dirty file exits 1" "1" "$?"
 	assert_contains "json.3 dirty prints SKIP_JSON_LINT" "SKIP_JSON_LINT" "$RUN_OUTPUT"
 else
 	echo "  SKIP  json.1-3 jq not installed"
 fi
 
 run_empty "$JSON_SCRIPT"
-assert_exit "json.4 no staged json exits 0" "0" "$?"
+assert_eq "json.4 no staged json exits 0" "0" "$?"
 
-# ── Summary ──────────────────────────────────────────────────────────────────
-echo ""
-echo "Results: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

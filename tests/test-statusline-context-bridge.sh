@@ -10,29 +10,9 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 SCRIPT="$REPO_DIR/claude/scripts/statusline-command.sh"
-
-PASS=0
-FAIL=0
-
-pass() {
-	echo "  PASS  $1"
-	PASS=$((PASS + 1))
-}
-fail() {
-	echo "  FAIL  $1"
-	FAIL=$((FAIL + 1))
-}
-
-assert_eq() {
-	local label="$1" got="$2" want="$3"
-	[ "$got" = "$want" ] && pass "$label" || fail "$label (got: '$got', want: '$want')"
-}
-
-assert_file_absent() {
-	local label="$1" path="$2"
-	[ ! -f "$path" ] && pass "$label" || fail "$label (file should not exist: $path)"
-}
 
 strip_ansi() {
 	sed -E 's/\x1b\[[0-9;]*m//g'
@@ -58,7 +38,7 @@ rm -f "$T1_PCT_FILE"
 make_input 42 "$T1_SID" | bash "$SCRIPT" >/dev/null 2>&1 || true
 
 if [ -f "$T1_PCT_FILE" ]; then
-	assert_eq "T1: pct file contains 42" "$(cat "$T1_PCT_FILE")" "42"
+	assert_eq "T1: pct file contains 42" "42" "$(cat "$T1_PCT_FILE")"
 else
 	fail "T1: pct file not written at $T1_PCT_FILE"
 fi
@@ -123,12 +103,4 @@ else
 	fail "T5: statusline produced no output without session_id"
 fi
 
-# ---- Summary ----------------------------------------------------------------
-
-echo
-echo "============================================================"
-echo "  Tests passed: $PASS"
-echo "  Tests failed: $FAIL"
-echo
-
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

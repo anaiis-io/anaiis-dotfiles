@@ -21,23 +21,11 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 INSTALL="${INSTALL_SH:-$REPO_DIR/install.sh}"
 DOCTOR="$REPO_DIR/claude/scripts/bootstrap-doctor.sh"
 WORKFLOW="$REPO_DIR/.github/workflows/tests.yml"
-
-PASS=0
-FAIL=0
-
-assert_eq() {
-	local name="$1" expected="$2" actual="$3"
-	if [ "$expected" = "$actual" ]; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected: %s\n        got:      %s\n' "$name" "$expected" "$actual"
-		FAIL=$((FAIL + 1))
-	fi
-}
 
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/test-install-fresh-home.XXXXXX")"
 trap 'rm -rf "$TMPD"' EXIT
@@ -337,6 +325,4 @@ if [ -n "${COV:-}" ]; then
 	cov_report "$INSTALL" "$DOCTOR"
 fi
 
-echo ""
-echo "Results: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

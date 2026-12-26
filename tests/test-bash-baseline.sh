@@ -21,22 +21,10 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 SETTINGS="${SETTINGS:-$REPO_DIR/claude/settings.json}"
 DOCTOR="$REPO_DIR/claude/scripts/bootstrap-doctor.sh"
-
-PASS=0
-FAIL=0
-
-assert_eq() {
-	local name="$1" expected="$2" actual="$3"
-	if [ "$expected" = "$actual" ]; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected: %s\n        got:      %s\n' "$name" "$expected" "$actual"
-		FAIL=$((FAIL + 1))
-	fi
-}
 
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/test-bash-baseline.XXXXXX")"
 trap 'rm -rf "$TMPD"' EXIT
@@ -158,6 +146,4 @@ chmod +x "$TMPD/stub-claude/claude"
 E2E=1 PATH="$TMPD/stub-claude:$PATH" bash "$REPO_DIR/tests/e2e-bash-shell.sh" >/dev/null 2>&1
 assert_eq "7.1 the e2e suite exits 1 when every case is NOT RUN" 1 "$?"
 
-echo ""
-echo "Results: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary
