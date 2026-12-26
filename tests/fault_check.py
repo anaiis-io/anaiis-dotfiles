@@ -106,6 +106,11 @@ def stop(*_):
     raise TimeoutError
 
 
+def arm():
+    """Set the time limit handler. The workers need it too, and Python 3.9 cannot send signal.signal to one."""
+    signal.signal(signal.SIGALRM, stop)
+
+
 def main():
     only, jobs = sys.argv[1] if len(sys.argv) > 1 else "", []
     for name in FILES:
@@ -116,10 +121,11 @@ def main():
             place = next((fn for a, b, fn in reversed(spans) if a <= line <= b), "top level")
             if only in place and place not in ("main", "log"):  # tests/test-bash-guard.sh covers these two
                 jobs.append((name, f"{line} {place}", what, number))
+    arm()
     if not survives((FILES[0], "", "", None)):  # then each fault would count as found
-        sys.exit("a case fails without a fault. Repair it first: python3 tests/guard_cases.py")
+        sys.exit("a case fails or is too slow without a fault. Check it first: python3 tests/guard_cases.py")
     workers = max(1, (os.cpu_count() or 2) - 2)
-    with ProcessPoolExecutor(workers, initializer=signal.signal, initargs=(signal.SIGALRM, stop)) as pool:
+    with ProcessPoolExecutor(workers, initializer=arm) as pool:
         missed = [j for j, alive in zip(jobs, pool.map(survives, jobs, chunksize=8)) if alive]
     for name, place, what, _ in missed:
         print(f"  no case finds  {name}:{place}: {what}")
