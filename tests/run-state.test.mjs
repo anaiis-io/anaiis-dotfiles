@@ -623,7 +623,7 @@ test('settings: each mistake is refused with its reason', () => {
   for (const [c, why] of [
     [{}, /test is missing/], [{ test: 'x', tests: 'y' }, /unknown key tests/], [{ test: 'x', release: {} }, /release.deploy is missing/],
     [{ test: 'x', release: { deploy: 'd', chek: 'c' } }, /unknown key release.chek/], [{ test: "echo 'x'" }, /single quote/], [{ test: 'a\nb' }, /one line/],
-    [{ test: 'make <worker>' }, /unknown placeholder <worker>/], [{ test: 'x', merge: 'rebase' }, /merge must be/], [{ test: 'x', ci: 'yes' }, /ci must be/],
+    [{ test: 'make <worker>' }, /test cannot use the placeholder <worker>/], [{ test: 'make <out>' }, /test cannot use the placeholder <out>/], [{ test: 'x', release: { deploy: 'd <name>' } }, /release.deploy cannot use/], [{ test: 'x', merge: 'rebase' }, /merge must be/], [{ test: 'x', ci: 'yes' }, /ci must be/],
     [{ test: 'x', private: ['a"b'] }, /private must be/], [{ test: 'x', private: 'tasks' }, /private must be/], [[], /not a JSON object/],
   ]) assert.throws(() => load(c), (e) => e instanceof UsageError && why.test(e.message), JSON.stringify(c))
 })

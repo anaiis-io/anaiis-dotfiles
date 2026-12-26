@@ -84,8 +84,10 @@ export function loadConfig(text, where = CONFIG) {
   for (const [k, v] of Object.entries(cmds)) {
     if (v === undefined) continue
     if (typeof v !== 'string' || !v.trim() || /[\n']/.test(v)) bad(k + ' must be one line of shell with no single quote')
-    const left = v.replace(PLACE, '').match(/<[a-z]+>/)
-    if (left) bad(k + ' has the unknown placeholder ' + left[0])
+    // Only a live command gets <name> and <out>: gate.sh knows no ticket, and it writes the logs itself.
+    const known = ['project', 'part', 'parts', ...(k === 'preview' || k === 'release.check' ? ['name', 'out'] : [])]
+    const left = [...v.matchAll(/<([a-z]+)>/g)].find((m) => !known.includes(m[1]))
+    if (left) bad(k + ' cannot use the placeholder ' + left[0])
   }
   if (c.merge !== undefined && !['merge', 'squash'].includes(c.merge)) bad('merge must be merge or squash')
   if (c.ci !== undefined && typeof c.ci !== 'boolean') bad('ci must be true or false')

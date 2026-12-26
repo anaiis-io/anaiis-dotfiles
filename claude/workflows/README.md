@@ -46,9 +46,16 @@ Ask Claude: "Run module-run for ABC-12". Claude starts the workflow with these a
 | `ci` | no | `true`: merge only when each GitHub check of the PR passed |
 | `private` | no | Paths that Codex may not read, for example `["exports"]`. `exports`, `.envrc.local`, `.dev.vars*`, `.neon`, and `.mcp.json` are always closed. |
 
-Each command is one line of shell with no single quote. These words are filled in: `<project>`, `<part>` (the command runs once for each part), `<parts>` (all parts), `<name>` (the ticket in lowercase), and `<out>` (a folder for the output).
+Each command is one line of shell with no single quote. These words are filled in: `<project>`, `<part>` (the command runs once for each part), and `<parts>` (all parts). `preview` and `release.check` also get `<name>` (the ticket in lowercase) and `<out>` (a folder for the output).
 
 The run reads the file from the commit where the branch starts. A change of the file counts from the next run on.
+
+## When a step fails
+
+- The run returns `failed` with the step and its log. Fix the cause, then start the run again with the same arguments.
+- A failed test run gets a repair agent first, at most two times.
+- "access token could not be refreshed" in a review log: run `codex logout`, then `codex login`.
+- To look at or change the state by hand, read the header of `lib/run-state.mjs` (`show`, `reset`, `seed`).
 
 ## Files
 
