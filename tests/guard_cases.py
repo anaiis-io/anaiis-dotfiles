@@ -723,6 +723,28 @@ COMMANDS = [
     ("allow", "a sentence sent to tmux", "tmux send-keys -t 0 \"it's done now\" Enter"),
     ("protected-path", "names of a file with a key on several lines", "cut -d= -f1 many-lines/.env"),
     ("allow", "names of a normal file", "cut -d= -f1 .env"),
+    ("protected-path", "a second line that looks like a name", "cut -d= -f1 many-lines/.env.two"),
+    ("protected-path", "grep and a second line that looks like a name", "grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' many-lines/.env.two"),
+    ("protected-path", "grep that prints a line without an equal sign", "grep -o '^[^=]*' many-lines/.env.plus"),
+    ("allow", "grep and a second line that is no name", "grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' many-lines/.env.plus"),
+    ("allow", "names after a quoted value on one line", "cut -d= -f1 many-lines/.env.one"),
+    ("rm", "pushd in a pipe is a subshell", "cd ..; pushd /tmp; pushd repo | cat; popd; rm -rf repo"),
+    ("rm", "popd that removes another entry", "pushd /tmp; pushd ~/work/repo; popd +1; rm -rf src/../spec"),
+    ("rm", "a dot folder in an unknown folder", "cd $X; rm -rf ./spec"),
+    ("rm", "the parent of an unknown folder", "cd $X; rm -rf .."),
+    ("rm", "popd that stays in the folder", "cd /tmp; pushd ~/work/repo; popd -n; rm -rf spec"),
+    ("rm", "pushd that turns the list around", "cd ~/work/repo; pushd /tmp; pushd; rm -rf spec"),
+    ("rm", "export reads the old value", 'R=~/work/repo; export R=/tmp/x S=$R; rm -rf "$S"'),
+    ("allow", "an assignment reads the new value", 'R=~/work/repo; R=/tmp/x S=$R; rm -rf "$S"'),
+    ("rm", "local outside a function sets nothing", 'local HOME=/tmp/x || :; rm -rf "$HOME"'),
+    ("rm", "local after a function sets nothing", 'f() { ls; }; local HOME=/tmp/x; rm -rf "$HOME"'),
+    ("rm", "a local value ends with its function", 'f() { local HOME=/tmp/x; }; f; rm -rf "$HOME"'),
+    ("rm", "a declared value ends with its function", 'f() { declare HOME=/tmp/x; }; f; rm -rf "$HOME"'),
+    ("allow", "a declared value outside a function", "R=~/work/repo; declare R=/tmp/x; rm -rf \"$R\""),
+    ("allow", "a local folder in a function", 'f() { local D=/tmp/x; rm -rf "$D"; }; f'),
+    ("allow", "a local folder in a subshell function", 'f() ( local D=/tmp/x; rm -rf "$D" ); f'),
+    ("allow", "a local folder in a block of a function", 'function f { { local D=/tmp/x; }; rm -rf "$D"; }; f'),
+    ("rm", "a local project folder", 'f() { local D=~/work/repo; rm -rf "$D"; }; f'),
     ("allow", "many slashes take no time", "rm -rf src/old" + "/" * 60 + "x"),
 ]
 
@@ -814,6 +836,13 @@ def build_world(root):
             f.write("MADE_UP=value\n")
     with open(os.path.join(home, "work/repo/many-lines/.env"), "a") as f:
         f.write('KEY="-----BEGIN KEY-----\nTWFkZSB1cA==\n"\n')
+    for name, text in (
+        ("two", 'KEY="first\nTWFkZQ=="\n'),
+        ("plus", 'KEY="first\nTW+kZQ==\n"\nB=2\n'),
+        ("one", "# a note\nA=\"one\" # it's one\nexport B='two'\n\nC=3\n"),
+    ):
+        with open(os.path.join(home, "work/repo/many-lines/.env." + name), "w") as f:
+            f.write(text)
     with open(os.path.join(home, "work/repo/.git/HEAD"), "w") as f:
         f.write("ref: refs/heads/main\n")
     for folder in ("objects", "refs"):

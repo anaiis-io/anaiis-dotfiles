@@ -80,6 +80,7 @@ class Command:
         self.redirects = []  # (operator, Word)
         self.inputs = []  # Word for each heredoc body and here-string
         self.piped = False  # the output goes into the next command of the list
+        self.in_function = False
 
     def empty(self):
         return not (self.words or self.body or self.redirects or self.inputs)
@@ -91,6 +92,8 @@ class Parser:
         self.i = 0
         self.nested = 0  # inside $( ... )
         self.pending = []  # heredocs whose body starts after the next newline
+        self.defines = False  # the next { or ( starts the body of a function
+        self.blocks = []  # for each open { or (: is it the body of a function
 
     # ── Lists of commands ────────────────────────────────────────────────
 
@@ -107,6 +110,7 @@ class Parser:
         def flush():
             nonlocal cmd
             if not cmd.empty():
+                cmd.in_function = any(self.blocks)
                 out.append(cmd)
             cmd = Command()
 
@@ -173,7 +177,12 @@ class Parser:
         """Read the word at a command position. Keywords go away; a loop or a test gets its own kind."""
         word = self.word()
         name = word.literal() if word.head() else None
+        defines, self.defines = self.defines, False
         if name in KEYWORDS:
+            if name == "{":
+                self.blocks.append(defines)
+            elif name == "}" and self.blocks:
+                self.blocks.pop()
             self.blanks()
             if name == "time" and re.compile(r"-p\b").match(self.s, self.i):
                 self.i += 2
@@ -220,6 +229,7 @@ class Parser:
             self.blanks()
             if m := re.compile(r"\(\s*\)").match(self.s, self.i):
                 self.i = m.end()
+            self.defines = True
             return cmd
         cmd.words.append(word)
         return cmd
@@ -265,10 +275,14 @@ class Parser:
         elif cmd.empty():
             self.i += 1
             cmd.kind = "group"
+            self.blocks.append(self.defines)
+            self.defines = False
             cmd.body = self.commands(")")
+            self.blocks.pop()
         elif len(cmd.words) == 1 and re.compile(r"\(\s*\)").match(self.s, self.i):
             self.i = self.s.index(")", self.i) + 1  # a function definition: its body is read as commands
             cmd.words.clear()
+            self.defines = True
         else:
             raise ParseError("unexpected '('")
 

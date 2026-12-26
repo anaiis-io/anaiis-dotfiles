@@ -354,7 +354,7 @@ def why_keep(state, text):
     if whole == "*":
         whole = "."
     if state.cwd is None and not whole.startswith(("/", "~", "$")):
-        if whole == "." or whole in ROOT_WORK | {".git", "exports"}:
+        if os.path.normpath(whole) in ROOT_WORK | {".", "..", ".git", "exports"}:
             return "the guard cannot know the folder. Use the full path."
         return None
     path = places.resolve(whole, state.cwd)
@@ -635,13 +635,28 @@ def names_only(name, texts):
     return False
 
 
-def one_line_values(path):
-    """True when each line is NAME=value, a comment, or empty. cut, sed, and awk print any other line in full."""
+def value_lines(path):
+    """The lines of an .env file that belong to a value which started on an earlier line."""
+    out, end = [], None  # end: the quote that ends the open value
     try:
         with open(path, errors="replace") as f:
-            return all(re.match(r"\s*(#|$|(export\s+)?[A-Za-z_][\w.]*=)", line) for line in f)
+            for line in f:
+                start = re.match(r"\s*(?:#|$|(?:export\s+)?[A-Za-z_][\w.]*=(.*))", line)
+                if end or not start:
+                    out.append(line)
+                elif (start[1] or "")[:1] in ("'", '"'):
+                    end, line = start[1][0], start[1][1:]
+                if end and re.search(rf"(?<!\\){end}", line):
+                    end = None
     except OSError:
-        return True
+        pass
+    return out
+
+
+def names_without(name, texts, lines):
+    """True for a reader of names that prints no part of these lines, which hold a value."""
+    whole = name not in GREPS or "[^" in " ".join(texts)  # these print a line that is no NAME=value in full
+    return names_only(name, texts) and not any(whole or re.match(r"(export )?[\w-]+=", t) for t in lines)
 
 
 def shows_metadata(name, texts):
@@ -697,8 +712,8 @@ def check_files(state, texts, name, words, redirects, piped_paths=()):
     for text in [*piped_paths, *(t for w in candidates for t in state.files(w))]:
         for form in path_forms(text):
             kind = state.places.secret(form, state.cwd)
-            names = kind == "env" and names_only(name, texts)
-            if kind and not (names and (name in GREPS or one_line_values(state.places.resolve(form, state.cwd)))):
+            lines = value_lines(state.places.resolve(form, state.cwd)) if kind == "env" else []
+            if kind and not (kind == "env" and names_without(name, texts, lines)):
                 refuse_file(form)
         if whole_folders and state.places.holds_secrets(text, state.cwd):
             refuse_file(text)
@@ -824,8 +839,8 @@ def check_dump(state, later):
         name = os.path.basename(texts[0])
         if name == "tee":
             break
-        lines = any("\n" in v and SECRET_NAME.search(k) for k, v in state.env.items())  # cut prints them in full
-        if names_only(name, texts) and (name in GREPS or not lines) or count_only(name, texts):
+        lines = [t for k, v in state.env.items() if SECRET_NAME.search(k) for t in v.split("\n")[1:]]
+        if names_without(name, texts, lines) or count_only(name, texts):
             return
         options = [t for t in texts[1:] if t.startswith("-")]
         rest = [t for t in texts[1:] if not t.startswith("-")]
@@ -892,10 +907,10 @@ def check_all(state, commands, captured=False, after=()):
         first = i
         while first and commands[first - 1].piped:
             first -= 1
-        kept = state.cwd, state.branches
+        kept = state.cwd, state.pushed, state.branches
         check_one(state, command, commands[first:i], later, captured)
         if command.piped or first < i:  # each part of a pipe is a subshell
-            state.cwd, state.branches = kept
+            state.cwd, state.pushed, state.branches = kept
 
 
 def in_subshell(state, commands, captured, after=()):
@@ -934,26 +949,60 @@ def check_one(state, command, before, later, captured):
 
 
 def assign(state, word):
+    store(state, *evaluate(state, word))
+
+
+def evaluate(state, word):
+    """The parts of NAME=value, read with the values from before it."""
     name, value = word.head().split("=", 1)
     adds, name = name.endswith("+"), name.rstrip("+").split("[")[0]
-    old = state.values.get(name) or []
     rest = shell_parse.Word([("text", value, False), *word.parts[1:]])
     runs = [[text_of(state, w) for w in c.words] for p in rest.parts if p[0] == "run" for c in p[1] if c.words]
     counts = bool(runs) and count_only(os.path.basename(runs[-1][0]), runs[-1])
-    if shows_secret(state, [rest]) or any(is_mint(os.path.basename(t[0]), t) for t in runs) and not counts:
-        state.secrets.add(name)
+    secret = shows_secret(state, [rest]) or any(is_mint(os.path.basename(t[0]), t) for t in runs) and not counts
     items = [w for p in rest.parts if p[0] == "list" for w in p[1]]
     # Bash expands no braces in X={a,b}, so the text counts as quoted.
     rest.parts = [("text", p[1], True) if p[0] == "text" else p for p in rest.parts]
     texts = [t for w in items for t in state.files(w)][:40] if items else [t for t, _ in state.texts(rest)]
+    return name, texts, secret, adds, bool(items)
+
+
+def store(state, name, texts, secret, adds, is_list):
+    if secret:
+        state.secrets.add(name)
     if adds:
-        texts = old + texts if items else [a + b for a in old or [""] for b in texts][:40]
+        old = state.values.get(name) or []
+        texts = old + texts if is_list else [a + b for a in old or [""] for b in texts][:40]
     # A value that the guard cannot know stays unknown, so the checks see $NAME.
     if any("$" in t for t in texts):
         state.values.pop(name, None)
         state.guesses[name] = texts
     else:
         state.values[name] = texts
+
+
+def declare(state, name, words, in_function):
+    """export, declare, local. Bash reads each value before it sets the first one."""
+    if name == "local" and not in_function:
+        return  # bash refuses it, so the old value stays
+    for item in [evaluate(state, w) for w in words if shell_parse.ASSIGN.match(w.head())]:
+        # The old value counts too: it comes back at the end of the function.
+        old = state.lookup(item[0], "") if in_function and name in ("local", "declare", "typeset") else None
+        store(state, *item)
+        if old and item[0] in state.values:
+            state.values[item[0]] = state.values[item[0]] + old
+
+
+def change_stack(state, name, texts):
+    """pushd FOLDER and popd. Any other form, such as popd +1 or -n, leaves the folder unknown."""
+    if name == "pushd" and len(texts) == 2 and texts[1][:1] not in ("+", "-"):
+        state.pushed += (state.cwd,)
+        change_folder(state, texts)
+    elif name == "popd" and len(texts) == 1 and state.pushed:
+        *left, state.cwd = state.pushed
+        state.pushed = tuple(left)
+    else:
+        state.cwd, state.pushed = None, ()
 
 
 def change_folder(state, texts):
@@ -982,16 +1031,12 @@ def check_simple(state, words, command, before, later, captured, piped_paths=())
         check_find(state, command, texts)
     elif name == "git":
         check_git(state, texts)
-    elif name in ("cd", "pushd"):
-        state.pushed += (state.cwd,) if name == "pushd" else ()
+    elif name == "cd":
         change_folder(state, texts)
-    elif name == "popd":
-        *left, state.cwd = state.pushed or (None,)
-        state.pushed = tuple(left)
+    elif name in ("pushd", "popd"):
+        change_stack(state, name, texts)
     elif name in (*DECLARES, "local"):
-        for word in words[1:]:
-            if shell_parse.ASSIGN.match(word.head()):
-                assign(state, word)
+        declare(state, name, words[1:], command.in_function)
     elif name == "read" and before:
         state.values[texts[-1]] = piped_names(state, command, before) or [f"${texts[-1]}"]
     elif name == "tmux":

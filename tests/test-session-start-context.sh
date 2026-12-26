@@ -193,7 +193,7 @@ T6_HOME=$(mktemp -d)
 T6_PROJ=$(mktemp -d)
 mkdir -p "$T6_HOME/.claude"
 
-T6_RESULT=$(make_input "compact" "t6-$$" "$T6_PROJ" | HOME="$T6_HOME" bash "$HOOK" 2>/dev/null)
+T6_RESULT=$(make_input "compact" "t6-$$" "$T6_PROJ" | env -i HOME="$T6_HOME" PATH="$PATH" bash "$HOOK" 2>/dev/null)
 rm -rf "$T6_HOME" "$T6_PROJ"
 assert_empty "T6: no output when nothing to deliver" "$T6_RESULT"
 
