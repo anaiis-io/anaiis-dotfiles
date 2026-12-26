@@ -76,6 +76,14 @@ agents 1
 event PostToolUse a Agent
 assert_eq "2.7 its end above the limit is not a yes" ask "$(start b)"
 
+# The yes to an agent in the foreground arrives when that agent is done. Others can start in between.
+session late
+agents 200
+start a Agent >/dev/null
+agents 200
+event PostToolUse a Agent
+assert_eq "2.8 the next question counts from the question, not from the end of the agent" ask "$(start b)"
+
 echo "--- 3. The limit"
 session four
 agents 3

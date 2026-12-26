@@ -15,12 +15,13 @@ IFS=$'\t' read -r event call session tool transcript < <(
 	jq -r '[.hook_event_name, .tool_use_id, .session_id, .tool_name, .transcript_path] | map(. // "-") | @tsv'
 )
 agents="${transcript%.jsonl}/subagents"
-asked="$agents/.cost-guard-asked"       # the calls that got a question, one ID per line
-accepted="$agents/.cost-guard-accepted" # the number of agents at the last yes
+asked="$agents/.cost-guard-asked"       # one line for each question: the call and the number of agents then
+accepted="$agents/.cost-guard-accepted" # the number of agents at the last question with a yes
 count="$(find "$agents" -name 'agent-*.jsonl' 2>/dev/null | wc -l | tr -d ' ')"
 
 if [ "$event" = PostToolUse ]; then
-	grep -qxF -- "$call" "$asked" 2>/dev/null && echo "$count" >"$accepted"
+	at="$(awk -F'\t' -v call="$call" '$1 == call { print $2 }' "$asked" 2>/dev/null)"
+	[ -z "$at" ] || echo "$at" >"$accepted"
 	exit 0
 fi
 
@@ -28,7 +29,7 @@ limit="${COST_GUARD_AGENT_LIMIT:-200}"
 [[ "$limit" =~ ^[1-9][0-9]*$ ]] || limit=200
 [ "$count" -ge "$(($(cat "$accepted" 2>/dev/null || echo 0) + limit))" ] || exit 0
 
-echo "$call" >>"$asked"
+printf '%s\t%s\n' "$call" "$count" >>"$asked"
 mkdir -p "$HOME/.claude/logs"
 printf '%s\t%s\t%s\t%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$session" "$count" "$tool" >>"$HOME/.claude/logs/cost-guard-blocks.log"
 jq -n --arg r "Cost guard: this session already started $count agents. Yes: this start goes on, and the next question comes after $limit more. No: nothing starts, and running work goes on. With no person to ask, set COST_GUARD_AGENT_LIMIT higher for that launch." \
