@@ -727,9 +727,14 @@ COMMANDS = [
     ("protected-path", "grep and a second line that looks like a name", "grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' many-lines/.env.two"),
     ("protected-path", "grep that prints a line without an equal sign", "grep -o '^[^=]*' many-lines/.env.plus"),
     ("allow", "grep and a second line that is no name", "grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' many-lines/.env.plus"),
+    ("protected-path", "a value whose quote starts later", "cut -d= -f1 many-lines/.env.late"),
+    ("protected-path", "grep and a value whose quote starts later", "grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' many-lines/.env.late"),
     ("allow", "names after a quoted value on one line", "cut -d= -f1 many-lines/.env.one"),
     ("rm", "pushd in a pipe is a subshell", "cd ..; pushd /tmp; pushd repo | cat; popd; rm -rf repo"),
     ("rm", "popd that removes another entry", "pushd /tmp; pushd ~/work/repo; popd +1; rm -rf src/../spec"),
+    ("rm", "spec beside the folder that popd -n keeps", "pushd src; popd -n; rm -rf ../spec"),
+    ("rm", "spec beside the folder after a pushd in a pipe", "cd src; pushd .. | cat; popd; rm -rf ../spec"),
+    ("allow", "a build folder beside an unknown folder", "cd $X; rm -rf ../dist"),
     ("rm", "a dot folder in an unknown folder", "cd $X; rm -rf ./spec"),
     ("rm", "the parent of an unknown folder", "cd $X; rm -rf .."),
     ("rm", "popd that stays in the folder", "cd /tmp; pushd ~/work/repo; popd -n; rm -rf spec"),
@@ -838,8 +843,9 @@ def build_world(root):
         f.write('KEY="-----BEGIN KEY-----\nTWFkZSB1cA==\n"\n')
     for name, text in (
         ("two", 'KEY="first\nTWFkZQ=="\n'),
+        ("late", 'KEY=start"first\nTWFkZQ=="\n'),
         ("plus", 'KEY="first\nTW+kZQ==\n"\nB=2\n'),
-        ("one", "# a note\nA=\"one\" # it's one\nexport B='two'\n\nC=3\n"),
+        ("one", "# a note\nA=\"one\" # it's one\nexport B='two'\nD=x'y'z # don't\n\nC=3\n"),
     ):
         with open(os.path.join(home, "work/repo/many-lines/.env." + name), "w") as f:
             f.write(text)

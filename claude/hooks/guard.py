@@ -354,7 +354,7 @@ def why_keep(state, text):
     if whole == "*":
         whole = "."
     if state.cwd is None and not whole.startswith(("/", "~", "$")):
-        if os.path.normpath(whole) in ROOT_WORK | {".", "..", ".git", "exports"}:
+        if re.sub(r"^(\.\./)+", "", os.path.normpath(whole)) in ROOT_WORK | {".", "..", ".git", "exports"}:
             return "the guard cannot know the folder. Use the full path."
         return None
     path = places.resolve(whole, state.cwd)
@@ -644,8 +644,11 @@ def value_lines(path):
                 start = re.match(r"\s*(?:#|$|(?:export\s+)?[A-Za-z_][\w.]*=(.*))", line)
                 if end or not start:
                     out.append(line)
-                elif (start[1] or "")[:1] in ("'", '"'):
-                    end, line = start[1][0], start[1][1:]
+                else:  # a quote that is left without its closed pairs and the comment stays open
+                    left = re.sub(r"\"(\\.|[^\"\\])*\"|'[^']*'", "", start[1] or "")
+                    quote = re.search("[\"']", re.sub(r"\s#.*", "", left))
+                    end = quote and quote[0]
+                    continue
                 if end and re.search(rf"(?<!\\){end}", line):
                     end = None
     except OSError:
