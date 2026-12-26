@@ -6,17 +6,18 @@
 # the command that fixes it. A doctor that reports ok on a broken machine, or that changes the
 # machine it inspects, is worse than none.
 #
-# Method: each case builds a throwaway HOME that is healthy, breaks exactly one thing, and expects
-# exactly one MISSING line. The doctor runs with a PATH that holds only the tools it may use, so the
-# real gh and the real Homebrew never answer. A stub gh answers `config get git_protocol` and the one
-# call that gh-noreply-address.sh makes. The git config is the one in the throwaway HOME: check 9 reads
-# `git config --global`, and the suite clears the variables that could point git elsewhere.
+# Method: a table. Each row builds a healthy throwaway HOME, breaks one thing, and names the lines that
+# differ from the output of a healthy machine. A row also fails when the exit code or the summary line
+# does not fit the MISSING lines, when the number of lines is not the healthy one and the row does not
+# say so, or when the HOME changed. The doctor runs with a PATH that holds only the tools it may use, so
+# the real gh and the real Homebrew never answer. The rows run side by side.
 #
 # Env override, used for the fail-to-fail check:
 #   DOCTOR   path of the script under test
 #
 # Usage: bash tests/test-bootstrap-doctor.sh        (COV=1 adds line coverage on bash 4.1 or later)
 
+# shellcheck disable=SC2016 # the setup of a row is code that runs later, and the fixtures hold a literal $HOME
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -24,24 +25,15 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$REPO_DIR/tests/lib/assert.sh"
 DOCTOR="${DOCTOR:-$REPO_DIR/claude/scripts/bootstrap-doctor.sh}"
 
-# Check 9 runs `git config --global`. These variables would make git read another file than $HOME/.gitconfig.
+# Check 10 runs `git config --global`. These variables would make git read another file than $HOME/.gitconfig.
 unset GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_CONFIG_COUNT XDG_CONFIG_HOME 2>/dev/null || true
 
 # The approved bash majors are the one line APPROVED_BASH_MAJORS in the doctor. The stub bash prints the
-# first approved major by default, and the wrong-major cases use one below and one above the list. An
-# older doctor has no such line: the check 7 cases then fail, as they must.
+# first one, and the wrong-major rows use one below and one above the list. An approval needs no edit here.
 APPROVED="$(sed -n 's/^APPROVED_BASH_MAJORS="\(.*\)"$/\1/p' "$DOCTOR")"
 APPROVED="${APPROVED:-5}"
-FIRST=""
-LOW=""
-HIGH=""
-for m in $APPROVED; do
-	[ -n "$FIRST" ] || {
-		FIRST="$m"
-		LOW=$((m - 1))
-	}
-	HIGH=$((m + 1))
-done
+FIRST="${APPROVED%% *}"
+HIGH=$((${APPROVED##* } + 1))
 
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/test-bootstrap-doctor.XXXXXX")"
 trap 'rm -rf "$TMPD"' EXIT
@@ -54,8 +46,6 @@ if [ -n "${COV:-}" ]; then
 fi
 
 # ---- Tools on PATH ----------------------------------------------------------
-# The doctor may call only: dirname basename readlink grep jq gh git python3 ssh-keygen claude sqlfmt. Each PATH folder
-# below links just those that a case needs. Without gh, jq, or claude on PATH, the doctor sees them as absent.
 mkdir -p "$TMPD/stub"
 cat >"$TMPD/stub/gh" <<'EOF'
 #!/bin/sh
@@ -122,572 +112,287 @@ echo "$STUB_SQLFMT_V"
 EOF
 chmod +x "$TMPD/stub/sqlfmt"
 
-# make_bin <dir> <tool>...: a PATH folder that links the named real tools. The stubs are "gh", "claude", and "sqlfmt".
-make_bin() {
-	local dir="$1" tool real
-	shift
-	mkdir -p "$dir"
-	for tool in "$@"; do
-		if [ "$tool" = gh ] || [ "$tool" = claude ] || [ "$tool" = sqlfmt ]; then
-			real="$TMPD/stub/$tool"
-		else
-			real="$(command -v "$tool")"
-		fi
-		ln -s "$real" "$dir/$tool"
+# One PATH folder with every tool that the doctor may call, and one more for each tool that a row takes away.
+for without in nothing gh jq python3 claude sqlfmt; do
+	mkdir -p "$TMPD/bin-$without"
+	for tool in dirname basename readlink grep git python3 jq ssh-keygen gh claude sqlfmt; do
+		[ "$tool" = "$without" ] && continue
+		real="$TMPD/stub/$tool"
+		[ -e "$real" ] || real="$(command -v "$tool")"
+		ln -s "$real" "$TMPD/bin-$without/$tool"
 	done
-}
-make_bin "$TMPD/bin" dirname basename readlink grep git python3 jq ssh-keygen gh claude sqlfmt
-make_bin "$TMPD/bin-nogh" dirname basename readlink grep git python3 jq ssh-keygen claude sqlfmt
-make_bin "$TMPD/bin-nojq" dirname basename readlink grep git python3 ssh-keygen gh claude sqlfmt
-make_bin "$TMPD/bin-nopython" dirname basename readlink grep git jq ssh-keygen gh claude sqlfmt
-make_bin "$TMPD/bin-noclaude" dirname basename readlink grep git python3 jq ssh-keygen gh sqlfmt
-make_bin "$TMPD/bin-nosqlfmt" dirname basename readlink grep git python3 jq ssh-keygen gh claude
+done
 
 # ---- Fixture HOME -----------------------------------------------------------
 ssh-keygen -q -t ed25519 -N '' -C '' -f "$TMPD/hostkey" >/dev/null
 KEYTEXT="$(awk '{print $1, $2}' "$TMPD/hostkey.pub")"
-# The one term in the fixture terms file. The doctor must never print it.
-TERM_SECRET='zz-fixture-term'
-# A healthy settings.json: two enabled plugins and one disabled, a pin to the stub bash, and two
-# commands (a hook and the status line) that start with the pin prefix.
 STUB_PIN="$TMPD/stub/bash"
-# shellcheck disable=SC2016 # ${...} stays literal: it is the text that settings.json holds
-SETTINGS_JSON="$(jq -cn --arg pin "$STUB_PIN" --arg cmd '${CLAUDE_CODE_SHELL:-bash} $HOME/.claude/hooks/a.sh' '{
+NOREPLY="123456+octo@users.noreply.github.com"
+PATH_LINE='export PATH="$HOME/anaiis-dotfiles/bin:$PATH"'
+SHARED_LINE='source "$HOME/anaiis-dotfiles/bash/shared.bash"'
+LOGIN_LINE='[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"'
+
+# lines <file> <line>...: write a file of the HOME of the row
+lines() {
+	local file="$1"
+	shift
+	printf '%s\n' "$@" >"$H/$file"
+}
+
+# The parts without a path of their own are built once. The clone sits outside the HOME, and
+# ~/anaiis-dotfiles links to it, as install.sh arranges when the clone is not at the canonical path.
+H="$TMPD/template"
+mkdir -p "$H/.claude/memory" "$H/.ssh" "$H/.config/anaiis-dotfiles" "$H/.claude/plugins/cache/mk1/alpha" "$H/.claude/plugins/cache/mk2/beta"
+mkdir -p "$H.repo/claude/"{rules,commands,skills,agents,hooks,scripts}
+lines .bashrc '# mine' "$PATH_LINE" "$SHARED_LINE"
+lines .bash_profile "$LOGIN_LINE"
+lines .ssh/known_hosts "github.com $KEYTEXT"
+lines .gitconfig '[user]' "email = $NOREPLY"
+lines .config/anaiis-dotfiles/employer-terms.txt zz-fixture-term
+# Two enabled plugins and one disabled, a pin to the stub bash, and two commands with the pin prefix.
+jq -n --arg pin "$STUB_PIN" --arg cmd '${CLAUDE_CODE_SHELL:-bash} $HOME/.claude/hooks/a.sh' '{
 	enabledPlugins: {"alpha@mk1": true, "beta@mk2": true, "off@mk3": false},
 	env: {CLAUDE_CODE_SHELL: $pin},
 	hooks: {Stop: [{hooks: [{type: "command", command: $cmd}]}]},
-	statusLine: {type: "command", command: $cmd}}')"
+	statusLine: {type: "command", command: $cmd}}' >"$H.repo/claude/settings.json"
+echo '{}' >"$H.repo/claude/keybindings.json"
+git init -q "$H.repo"
+git -C "$H.repo" remote add origin https://github.com/anaiis-io/anaiis-dotfiles.git
 NAMES="settings.json keybindings.json rules commands skills agents hooks scripts"
-GIT_NOREPLY="123456+octo@users.noreply.github.com"
 
-# build_home: print the path of a new, healthy HOME. The repo sits elsewhere and ~/anaiis-dotfiles
-# links to it, as install.sh arranges when the clone is not at the canonical path. ~/.claude/memory is
-# a real folder, as install.sh leaves it. The doctor does not read its files.
+# build_home <path>: a healthy HOME, with the links that install.sh makes
 build_home() {
-	local h repo name
-	h="$(mktemp -d "$TMPD/home.XXXXXX")"
-	repo="$h.repo"
-	mkdir -p "$repo/claude" "$h/.claude/memory" "$h/.ssh"
-	for name in rules commands skills agents hooks scripts; do
-		mkdir -p "$repo/claude/$name"
-	done
-	printf '%s\n' "$SETTINGS_JSON" >"$repo/claude/settings.json"
-	printf '{}\n' >"$repo/claude/keybindings.json"
-	git init -q "$repo"
-	git -C "$repo" remote add origin https://github.com/anaiis-io/anaiis-dotfiles.git
-	ln -s "$repo" "$h/anaiis-dotfiles"
-	for name in $NAMES; do
-		ln -s "$h/anaiis-dotfiles/claude/$name" "$h/.claude/$name"
-	done
-	mkdir -p "$h/.claude/plugins/cache/mk1/alpha" "$h/.claude/plugins/cache/mk2/beta"
-	# shellcheck disable=SC2016 # $HOME stays literal: these are the lines that install.sh writes
-	printf '# mine\nexport PATH="$HOME/anaiis-dotfiles/bin:$PATH"\nsource "$HOME/anaiis-dotfiles/bash/shared.bash"\n' >"$h/.bashrc"
-	# shellcheck disable=SC2016 # $HOME stays literal
-	printf '[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"\n' >"$h/.bash_profile"
-	printf 'github.com %s\n' "$KEYTEXT" >"$h/.ssh/known_hosts"
-	printf '[user]\n\temail = %s\n' "$GIT_NOREPLY" >"$h/.gitconfig"
-	mkdir -p "$h/.config/anaiis-dotfiles"
-	printf '%s\n' "$TERM_SECRET" >"$h/.config/anaiis-dotfiles/employer-terms.txt"
-	printf '%s\n' "$h"
+	cp -R "$TMPD/template" "$1"
+	cp -R "$TMPD/template.repo" "$1.repo"
+	ln -s "$1.repo" "$1/anaiis-dotfiles"
+	ln -s "$1/anaiis-dotfiles/claude/"* "$1/.claude/"
 }
 
-# doctor <home>: run the script. OUT holds stdout and stderr, RC the exit code.
-# PROTO (default ssh) sets the stub gh answer for github.com. PROTO_GLOBAL (default https) sets the
-# global answer. BIN_DIR (default $TMPD/bin) sets PATH.
-# CLAUDE_V (default: a new version) sets the line that the stub claude prints for --version.
-# SQLFMT_V (default: version 0.32.0) sets the line that the stub sqlfmt prints. Empty makes it fail.
-# GH_USER (default empty) sets the address that the stub gh prints for `api user`. Empty means not signed in.
-# GH_LOG (default empty) names a file where the stub gh appends one line for each `api user` call.
-# TERMS_ENV and TERMS_XDG (default empty) set EMPLOYER_TERMS_FILE and XDG_CONFIG_HOME, so the real
-# environment of the machine never reaches the doctor.
+# doctor: run the script on the HOME of the row and print the output. The setup of a row sets these:
+#   drop         the tool that is not on PATH
+#   PROTO        the gh protocol for github.com (default ssh); PROTO_GLOBAL the global one (default https)
+#   CLAUDE_V     the line of claude --version;  SQLFMT_V the line of sqlfmt --version (empty: it fails)
+#   BASH_V       the major that the pinned bash prints
+#   GH_USER      the address of the signed-in gh user (empty: not signed in); GH_LOG a log of these calls
+#   TERMS_ENV, TERMS_XDG   EMPLOYER_TERMS_FILE and XDG_CONFIG_HOME
 doctor() {
-	OUT="$(HOME="$1" PATH="${BIN_DIR:-$TMPD/bin}" STUB_PROTOCOL="${PROTO-ssh}" STUB_GLOBAL_PROTOCOL="${PROTO_GLOBAL-https}" \
-		EMPLOYER_TERMS_FILE="${TERMS_ENV-}" XDG_CONFIG_HOME="${TERMS_XDG-}" \
-		STUB_GH_USER="${GH_USER-}" STUB_GH_LOG="${GH_LOG-}" STUB_CLAUDE_VERSION="${CLAUDE_V-2.1.318 (Claude Code)}" STUB_BASH_V="${STUB_BASH_V-$FIRST}" STUB_SQLFMT_V="${SQLFMT_V-sqlfmt, version 0.32.0}" "$BASH" "$DOCTOR" 2>&1)"
-
-	RC=$?
+	HOME="$H" PATH="$TMPD/bin-${drop:-nothing}" STUB_PROTOCOL="${PROTO-ssh}" STUB_GLOBAL_PROTOCOL="${PROTO_GLOBAL-https}" \
+		EMPLOYER_TERMS_FILE="${TERMS_ENV-}" XDG_CONFIG_HOME="${TERMS_XDG-}" STUB_GH_USER="${GH_USER-}" STUB_GH_LOG="${GH_LOG-}" \
+		STUB_CLAUDE_VERSION="${CLAUDE_V-2.1.318 (Claude Code)}" STUB_BASH_V="${BASH_V-$FIRST}" \
+		STUB_SQLFMT_V="${SQLFMT_V-sqlfmt, version 0.32.0}" "$BASH" "$DOCTOR" 2>&1
 }
 
-# snapshot <home>: one checksum over the sorted paths, the file contents, and the link targets.
-snapshot() {
+echo "--- 0. a healthy HOME"
+H="$TMPD/healthy"
+build_home "$H"
+HEALTHY="$(doctor)"
+assert_eq "0.1 exit code 0" 0 "$?"
+assert_eq "0.2 every line, and nothing about the disabled plugin" "ok ~/.bashrc PATH line
+ok ~/.bashrc shared.bash line
+ok ~/.bash_profile mentions ~/.bashrc
+$(for name in $NAMES; do echo "ok ~/.claude/$name -> ~/anaiis-dotfiles/claude"; done)
+ok ~/.claude/memory (local folder)
+ok plugin alpha@mk1
+ok plugin beta@mk2
+ok github.com host key (gh protocol ssh)
+ok claude version 2.1.318
+ok harness bash $STUB_PIN (major $FIRST)
+ok hook commands start with the pin prefix (2)
+ok sqlfmt 0.32.0
+ok employer terms file
+ok git email $NOREPLY
+doctor: 0 missing" "$HEALTHY"
+HEALTHY_COUNT="$(grep -c . <<<"$HEALTHY")"
+
+# compare: what the doctor says about this HOME, and what it says about a healthy one, differ in these lines
+compare() {
+	local out rc missing count
+	touch "$H.before"
+	out="$(doctor)"
+	rc=$?
+	grep -vxF -- "$HEALTHY" <<<"$out" | grep -v '^doctor: '
+	missing="$(grep -c '^MISSING ' <<<"$out")"
+	[ "$(tail -n 1 <<<"$out"), exit $rc" = "doctor: $missing missing, exit $((missing > 0))" ] || echo "summary: $(tail -n 1 <<<"$out"), exit $rc"
+	count="$(grep -c . <<<"$out")"
+	[ "$count" -eq "$HEALTHY_COUNT" ] || echo "$((count - HEALTHY_COUNT)) lines"
+	[ -z "$(find "$H" "$H.repo" -newer "$H.before")" ] || echo "the HOME changed"
+}
+
+# row <name> <setup> [the lines that differ]
+ROWS=()
+WANT=()
+row() {
+	local i=${#ROWS[@]}
+	ROWS[i]="$1"
+	WANT[i]="${3-}"
 	(
-		cd "$1" || exit 1
-		{
-			find . | LC_ALL=C sort
-			find . -type f -exec cksum {} + | LC_ALL=C sort
-			find . -type l -exec readlink {} \; | LC_ALL=C sort
-		} | cksum
-	)
-}
-
-miss_lines() { printf '%s\n' "$OUT" | grep '^MISSING ' || true; }
-miss_count() { printf '%s\n' "$OUT" | grep -c '^MISSING ' || true; }
-ok_count() { printf '%s\n' "$OUT" | grep -c '^ok ' || true; }
-
-# expect_one <name> <home> <expected MISSING line>: the doctor reports exactly that one gap.
-expect_one() {
-	doctor "$2"
-	assert_eq "$1: exit code 1" 1 "$RC"
-	assert_eq "$1: the one MISSING line" "$3" "$(miss_lines)"
-	assert_eq "$1: summary line" "doctor: 1 missing" "$(printf '%s\n' "$OUT" | tail -n 1)"
+		H="$TMPD/home.$i"
+		build_home "$H"
+		eval "$2"
+		compare
+	) >"$TMPD/out.$i" 2>&1 &
+	[ $((i % 8)) -ne 7 ] || wait # bash 3.2 has no wait -n
 }
 
 FIX_BASHRC='bash ~/anaiis-dotfiles/install.sh --bashrc-only'
 FIX_LINKS='bash ~/anaiis-dotfiles/install.sh --symlinks-only'
 FIX_KEYS='bash ~/anaiis-dotfiles/install.sh --hostkeys-only'
-FIX_PLUGIN='start Claude Code once, run /reload-plugins, and read the /plugin Errors tab. A GitHub clone over SSH needs the host key from the github.com check (fix: bash ~/anaiis-dotfiles/install.sh --hostkeys-only).'
-# shellcheck disable=SC2016 # $HOME stays literal: it is the text that the doctor prints
-FIX_LOGIN='add this line to it: [ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"'
+FIX_LOGIN="add this line to it: $LOGIN_LINE"
 
-echo "--- 0. a healthy HOME"
-H0="$(build_home)"
-SNAP0="$(snapshot "$H0")"
-doctor "$H0"
-assert_eq "0.1 exit code 0" 0 "$RC"
-assert_eq "0.2 no MISSING line" 0 "$(miss_count)"
-assert_eq "0.3 summary line" "doctor: 0 missing" "$(printf '%s\n' "$OUT" | tail -n 1)"
-# 2 bashrc + 1 login + 8 links + 1 memory folder + 2 enabled plugins + 1 host key + 1 claude version
-# + 1 harness bash pin + 1 hook command prefix + 1 sqlfmt + 1 employer terms file + 1 git email. The
-# disabled plugin is not listed.
-assert_eq "0.4 twenty-one ok lines" 21 "$(ok_count)"
-assert_eq "0.5 the disabled plugin is not checked" 0 "$(printf '%s\n' "$OUT" | grep -c 'off@mk3' || true)"
-assert_eq "0.6 the HOME is unchanged" "$SNAP0" "$(snapshot "$H0")"
-assert_eq "0.7 a real memory folder is ok" 1 "$(printf '%s\n' "$OUT" | grep -c '^ok ~/.claude/memory (local folder)$' || true)"
-assert_eq "0.8 no WARN line" 0 "$(printf '%s\n' "$OUT" | grep -c '^WARN ' || true)"
+# 1. ~/.bashrc
+row "1.1 no .bashrc" 'rm "$H/.bashrc"' "MISSING ~/.bashrc (absent): $FIX_BASHRC
+-1 lines"
+row "1.2 no PATH line" 'lines .bashrc "$SHARED_LINE"' "MISSING ~/.bashrc PATH line: $FIX_BASHRC"
+row "1.3 no shared.bash line" 'lines .bashrc "$PATH_LINE"' "MISSING ~/.bashrc shared.bash line: $FIX_BASHRC"
+row "1.4 the shell never reads a commented-out line" 'lines .bashrc "# $PATH_LINE" "$SHARED_LINE"' "MISSING ~/.bashrc PATH line: $FIX_BASHRC"
+row "1.5 also when it is indented" 'lines .bashrc "$PATH_LINE" "  # $SHARED_LINE"' "MISSING ~/.bashrc shared.bash line: $FIX_BASHRC"
+row "1.6 a line that ends in a comment counts" 'lines .bashrc "$PATH_LINE # tools" "$SHARED_LINE # prompt"'
 
-echo "--- 1. shell config"
-H="$(build_home)"
-rm "$H/.bashrc"
-expect_one "1.1 no .bashrc" "$H" "MISSING ~/.bashrc (absent): $FIX_BASHRC"
-H="$(build_home)"
-# shellcheck disable=SC2016 # $HOME stays literal in the fixture file
-printf '# mine\nsource "$HOME/anaiis-dotfiles/bash/shared.bash"\n' >"$H/.bashrc"
-expect_one "1.2 no PATH line" "$H" "MISSING ~/.bashrc PATH line: $FIX_BASHRC"
-H="$(build_home)"
-# shellcheck disable=SC2016 # $HOME stays literal in the fixture file
-printf '# mine\nexport PATH="$HOME/anaiis-dotfiles/bin:$PATH"\n' >"$H/.bashrc"
-expect_one "1.3 no shared.bash line" "$H" "MISSING ~/.bashrc shared.bash line: $FIX_BASHRC"
-# A commented-out line loads nothing, so it must not count (the shell never reads it).
-H="$(build_home)"
-# shellcheck disable=SC2016 # $HOME stays literal in the fixture file
-printf '# mine\n# export PATH="$HOME/anaiis-dotfiles/bin:$PATH"\nsource "$HOME/anaiis-dotfiles/bash/shared.bash"\n' >"$H/.bashrc"
-expect_one "1.4 a commented-out PATH line does not count" "$H" "MISSING ~/.bashrc PATH line: $FIX_BASHRC"
-H="$(build_home)"
-# shellcheck disable=SC2016 # $HOME stays literal in the fixture file
-printf '# mine\nexport PATH="$HOME/anaiis-dotfiles/bin:$PATH"\n  # source "$HOME/anaiis-dotfiles/bash/shared.bash"\n' >"$H/.bashrc"
-expect_one "1.5 an indented, commented-out shared.bash line does not count" "$H" \
-	"MISSING ~/.bashrc shared.bash line: $FIX_BASHRC"
-H="$(build_home)"
-# shellcheck disable=SC2016 # $HOME stays literal in the fixture file
-printf '# mine\nexport PATH="$HOME/anaiis-dotfiles/bin:$PATH" # tools\nsource "$HOME/anaiis-dotfiles/bash/shared.bash" # prompt\n' >"$H/.bashrc"
-doctor "$H"
-assert_eq "1.6 active lines that end in a comment still count: exit 0" 0 "$RC"
-
-echo "--- 2. login shell file"
-H="$(build_home)"
-rm "$H/.bash_profile"
-expect_one "2.1 no login file" "$H" \
-	"MISSING login shell file (no ~/.bash_profile, ~/.bash_login, or ~/.profile): $FIX_BASHRC"
-H="$(build_home)"
-printf 'export EDITOR=vi\n' >"$H/.bash_profile"
-expect_one "2.2 .bash_profile never mentions .bashrc" "$H" \
-	"MISSING ~/.bash_profile (never mentions ~/.bashrc): $FIX_LOGIN"
-H="$(build_home)"
-rm "$H/.bash_profile"
-# shellcheck disable=SC2016 # $HOME stays literal in the fixture file
-printf '[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"\n' >"$H/.profile"
-doctor "$H"
-assert_eq "2.3 a .profile that sources .bashrc is enough when .bash_profile is absent: exit 0" 0 "$RC"
-assert_eq "2.4 the ok line names the file that bash reads" 1 "$(printf '%s\n' "$OUT" | grep -c '^ok ~/.profile mentions ~/.bashrc')"
-H="$(build_home)"
-rm "$H/.bash_profile"
-printf 'export EDITOR=vi\n' >"$H/.bash_login"
-# shellcheck disable=SC2016 # $HOME stays literal in the fixture file
-printf '[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"\n' >"$H/.profile"
-expect_one "2.5 bash reads .bash_login first, so a good .profile does not count" "$H" \
-	"MISSING ~/.bash_login (never mentions ~/.bashrc): $FIX_LOGIN"
-H="$(build_home)"
-# shellcheck disable=SC2016 # $HOME stays literal in the fixture file
-printf '# [ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"\n' >"$H/.bash_profile"
-expect_one "2.6 a commented-out .bashrc line does not count" "$H" \
-	"MISSING ~/.bash_profile (never mentions ~/.bashrc): $FIX_LOGIN"
-# A file that sources only ~/.bashrc.local never loads ~/.bashrc in a login shell. A file whose
-# name only starts with .bashrc is not .bashrc.
-# shellcheck disable=SC2016 # $HOME stays literal in the fixture file
-for line in 'source "$HOME/.bashrc.local"' '. ~/.bashrc_old' '[ -f ~/.bashrc.bak ] && . ~/.bashrc.bak'; do
-	H="$(build_home)"
-	printf '%s\n' "$line" >"$H/.bash_profile"
-	expect_one "2.7 only '$line' does not count" "$H" \
-		"MISSING ~/.bash_profile (never mentions ~/.bashrc): $FIX_LOGIN"
+# 2. The login shell file. bash reads only the first of the three.
+NEVER="MISSING ~/.bash_profile (never mentions ~/.bashrc): $FIX_LOGIN"
+row "2.1 no login file" 'rm "$H/.bash_profile"' "MISSING login shell file (no ~/.bash_profile, ~/.bash_login, or ~/.profile): $FIX_BASHRC"
+row "2.2 .bash_profile never mentions .bashrc" 'lines .bash_profile "export EDITOR=vi"' "$NEVER"
+row "2.3 a good .profile is enough alone" 'rm "$H/.bash_profile"; lines .profile "$LOGIN_LINE"' "ok ~/.profile mentions ~/.bashrc"
+row "2.4 bash reads .bash_login before a good .profile" \
+	'rm "$H/.bash_profile"; lines .bash_login "export EDITOR=vi"; lines .profile "$LOGIN_LINE"' "MISSING ~/.bash_login (never mentions ~/.bashrc): $FIX_LOGIN"
+# A file that sources only ~/.bashrc.local never loads ~/.bashrc, and .bashrc_old is another file.
+for line in "# $LOGIN_LINE" 'source "$HOME/.bashrc.local"' '. ~/.bashrc_old' '[ -f ~/.bashrc.bak ] && . ~/.bashrc.bak'; do
+	row "2.5 '$line' does not count" 'lines .bash_profile "$line"' "$NEVER"
 done
-# Each real way to source .bashrc still counts, also with a trailing comment.
-# shellcheck disable=SC2016 # $HOME stays literal in the fixture file
-for line in \
-	'[ -f "$HOME/.bashrc" ] && . "$HOME/.bashrc"' \
-	'source ~/.bashrc' \
-	'. ~/.bashrc' \
-	'. "${HOME}/.bashrc"' \
-	'if [ -f ~/.bashrc ]; then . ~/.bashrc; fi' \
-	'[ -r ~/.bashrc ] && source ~/.bashrc # shell config'; do
-	H="$(build_home)"
-	printf '%s\n' "$line" >"$H/.bash_profile"
-	doctor "$H"
-	assert_eq "2.8 '$line' counts: exit 0" 0 "$RC"
+for line in 'source ~/.bashrc' '. ~/.bashrc' '. "${HOME}/.bashrc"' 'if [ -f ~/.bashrc ]; then . ~/.bashrc; fi' '[ -r ~/.bashrc ] && source ~/.bashrc # shell config'; do
+	row "2.6 '$line' counts" 'lines .bash_profile "$line"'
 done
-H="$(build_home)"
-# shellcheck disable=SC2016 # $HOME stays literal in the fixture file
-printf 'source "$HOME/.bashrc.local"\n. ~/.bashrc\n' >"$H/.bash_profile"
-doctor "$H"
-assert_eq "2.9 a .bashrc.local line does not hide a real .bashrc line: exit 0" 0 "$RC"
+row "2.7 a .bashrc.local line does not hide a real one" 'lines .bash_profile "source ~/.bashrc.local" ". ~/.bashrc"'
 
-echo "--- 3. the eight ~/.claude links"
-for name in $NAMES; do
-	H="$(build_home)"
-	rm "$H/.claude/$name"
-	if [ "$name" = settings.json ]; then
-		# Without settings.json the plugin list is unreadable too: two gaps, one cause.
-		doctor "$H"
-		assert_eq "3.$name: exit code 1" 1 "$RC"
-		assert_eq "3.$name: the link and the plugin list are reported" \
-			"MISSING ~/.claude/settings.json (absent): $FIX_LINKS
-MISSING plugin list (~/.claude/settings.json absent): $FIX_LINKS" "$(miss_lines)"
-	else
-		expect_one "3.$name absent" "$H" "MISSING ~/.claude/$name (absent): $FIX_LINKS"
-	fi
+# 3. The links, and the memory folder. A new machine has no memory yet, so its gaps are only a WARN.
+link() { rm -r "$H/.claude/$1" && ln -s "$2" "$H/.claude/$1"; }
+for name in ${NAMES#settings.json }; do
+	row "3.1 $name is absent" 'rm "$H/.claude/$name"' "MISSING ~/.claude/$name (absent): $FIX_LINKS"
 done
-H="$(build_home)"
-rm "$H/.claude/rules"
-mkdir "$H/.claude/rules"
-expect_one "3.10 a real folder instead of a link" "$H" "MISSING ~/.claude/rules (not a link): $FIX_LINKS"
-H="$(build_home)"
-rm "$H/.claude/hooks"
-ln -s "$H/no-such-target" "$H/.claude/hooks"
-expect_one "3.11 a dangling link" "$H" "MISSING ~/.claude/hooks (dangling): $FIX_LINKS"
-H="$(build_home)"
-rm "$H/.claude/skills"
-mkdir -p "$TMPD/elsewhere/skills"
-ln -s "$TMPD/elsewhere/skills" "$H/.claude/skills"
-expect_one "3.12 a link that points outside the repo" "$H" \
-	"MISSING ~/.claude/skills (points outside ~/anaiis-dotfiles/claude): $FIX_LINKS"
-
-H="$(build_home)"
-rm "$H/.claude/commands"
-ln -s ../anaiis-dotfiles/claude/commands "$H/.claude/commands"
-doctor "$H"
-assert_eq "3.13 a relative link into the repo is accepted: exit 0" 0 "$RC"
-assert_eq "3.14 a relative link into the repo is reported ok" 1 "$(printf '%s\n' "$OUT" | grep -c '^ok ~/.claude/commands ')"
-
-# A link must reach its own target. The installer gives each name one target, so a link to another
-# folder of the same repo is wrong even though it sits inside the repo.
-H="$(build_home)"
-rm "$H/.claude/rules"
-ln -s "$H/anaiis-dotfiles/claude/hooks" "$H/.claude/rules"
-expect_one "3.15 a link to another folder of the repo" "$H" \
+row "3.2 without settings.json, the plugin list is unreadable too" 'rm "$H/.claude/settings.json"' "MISSING ~/.claude/settings.json (absent): $FIX_LINKS
+MISSING plugin list (~/.claude/settings.json absent): $FIX_LINKS
+-3 lines"
+row "3.3 a real folder instead of a link" 'rm "$H/.claude/rules"; mkdir "$H/.claude/rules"' "MISSING ~/.claude/rules (not a link): $FIX_LINKS"
+row "3.4 a dangling link" 'link hooks "$H/none"' "MISSING ~/.claude/hooks (dangling): $FIX_LINKS"
+row "3.5 a link out of the repo" 'mkdir "$H/skills"; link skills "$H/skills"' "MISSING ~/.claude/skills (points outside ~/anaiis-dotfiles/claude): $FIX_LINKS"
+row "3.6 a relative link into the repo is fine" 'link commands ../anaiis-dotfiles/claude/commands'
+row "3.7 a link to another folder of the repo" 'link rules "$H/anaiis-dotfiles/claude/hooks"' \
 	"MISSING ~/.claude/rules (points to the wrong place, expected ~/anaiis-dotfiles/claude/rules): $FIX_LINKS"
+row "3.8 no memory folder" 'rm -r "$H/.claude/memory"' "WARN ~/.claude/memory (absent): $FIX_LINKS"
+row "3.9 a link, as before install.sh converts it" 'mkdir "$H.repo/claude/memory"; link memory "$H.repo/claude/memory"' "WARN ~/.claude/memory (a link, not a local folder): $FIX_LINKS"
+row "3.10 a file" 'rm -r "$H/.claude/memory"; lines .claude/memory x' "WARN ~/.claude/memory (not a folder): back it up and remove it, then $FIX_LINKS"
 
-echo "--- 4. plugins"
-H="$(build_home)"
-rm -r "$H/.claude/plugins/cache/mk1/alpha"
-expect_one "4.1 a plugin folder is absent" "$H" "MISSING plugin alpha@mk1: $FIX_PLUGIN"
-H="$(build_home)"
-printf '{"enabledPlugins": {"alpha@mk1": ' >"$H/anaiis-dotfiles/claude/settings.json"
-expect_one "4.2 settings.json is not valid JSON" "$H" \
-	"MISSING plugin list (~/.claude/settings.json is not valid JSON): repair the file, then run this script again"
-H="$(build_home)"
-jq -n --arg pin "$STUB_PIN" '{enabledPlugins: {}, env: {CLAUDE_CODE_SHELL: $pin}}' >"$H/anaiis-dotfiles/claude/settings.json"
-doctor "$H"
-assert_eq "4.3 no enabled plugin: exit 0" 0 "$RC"
-assert_eq "4.4 an ok line says none are enabled" 1 "$(printf '%s\n' "$OUT" | grep -c '^ok plugins (none enabled)')"
-H="$(build_home)"
-BIN_DIR="$TMPD/bin-nojq" expect_one "4.5 jq is not installed" "$H" "MISSING jq (needed to read the plugin list): brew install jq"
-BIN_DIR="$TMPD/bin-nopython" expect_one "4.6 python3 is not installed" "$H" "MISSING python3 3.9 or later (the guard hooks need it): xcode-select --install"
+# 4. Plugins, and the tools that read them
+settings() { jq "$1" "$TMPD/template.repo/claude/settings.json" >"$H.repo/claude/settings.json"; }
+row "4.1 a plugin folder is absent" 'rm -r "$H/.claude/plugins/cache/mk1/alpha"' \
+	"MISSING plugin alpha@mk1: start Claude Code once, run /reload-plugins, and read the /plugin Errors tab. A GitHub clone over SSH needs the host key from the github.com check (fix: $FIX_KEYS)."
+row "4.2 settings.json is not valid JSON: one gap, and check 7 stays silent" 'lines anaiis-dotfiles/claude/settings.json "{\"enabledPlugins\": {"' \
+	"MISSING plugin list (~/.claude/settings.json is not valid JSON): repair the file, then run this script again
+-3 lines"
+row "4.3 no plugin is enabled" 'settings ".enabledPlugins = {}"' "ok plugins (none enabled)
+-1 lines"
+row "4.4 no jq" 'drop=jq' "MISSING jq (needed to read the plugin list): brew install jq
+-3 lines"
+row "4.5 no python3" 'drop=python3' "MISSING python3 3.9 or later (the guard hooks need it): xcode-select --install
+1 lines"
+row "4.6 an old python3" 'cp -R "$TMPD/bin-python3" "$TMPD/bin-old"; printf "#!/bin/sh\nexit 1\n" >"$TMPD/bin-old/python3"; chmod +x "$TMPD/bin-old/python3"; drop=old' \
+	"MISSING python3 3.9 or later (the first one on PATH is older or does not start): put a newer python3 first on PATH, or run xcode-select --install
+1 lines"
 
-echo "--- 5. GitHub host key"
-H="$(build_home)"
-rm "$H/.ssh/known_hosts"
-expect_one "5.1 ssh protocol and no host key" "$H" "MISSING github.com host key (~/.ssh/known_hosts; gh protocol ssh): $FIX_KEYS"
-H="$(build_home)"
-printf 'example.org %s\n' "$KEYTEXT" >"$H/.ssh/known_hosts"
-expect_one "5.2 ssh protocol and a known_hosts file without github.com" "$H" \
-	"MISSING github.com host key (~/.ssh/known_hosts; gh protocol ssh): $FIX_KEYS"
-H="$(build_home)"
-rm "$H/.ssh/known_hosts"
-PROTO=https doctor "$H"
-assert_eq "5.3 https protocol and https origin: exit 0 without a host key" 0 "$RC"
-assert_eq "5.4 https protocol and https origin: the ok line says it is not needed" 1 \
-	"$(printf '%s\n' "$OUT" | grep -c '^ok github.com host key (not needed: gh protocol https, origin https)')"
-PROTO="" doctor "$H"
-assert_eq "5.5 unset protocol: exit 0" 0 "$RC"
-assert_eq "5.6 unset protocol: the ok line says so" 1 \
-	"$(printf '%s\n' "$OUT" | grep -c '^ok github.com host key (not needed: gh protocol unset, origin https)')"
-BIN_DIR="$TMPD/bin-nogh" doctor "$H"
-assert_eq "5.7 no gh: exit 0 without a host key" 0 "$RC"
-assert_eq "5.8 no gh: the ok line says so" 1 "$(printf '%s\n' "$OUT" | grep -c '^ok github.com host key (not needed: gh not found)')"
-# Issue 16: an SSH origin needs the host key even when the gh value for github.com is https or unset.
-ORIGIN_SSH='git@github.com:anaiis-io/anaiis-dotfiles.git'
-H="$(build_home)"
-rm "$H/.ssh/known_hosts"
-git -C "$H/anaiis-dotfiles" remote set-url origin "$ORIGIN_SSH"
-PROTO=https expect_one "5.9 https gh value, ssh origin, no host key" "$H" \
-	"MISSING github.com host key (~/.ssh/known_hosts; origin remote ssh): $FIX_KEYS"
-PROTO="" expect_one "5.10 unset gh value, ssh origin, no host key" "$H" \
-	"MISSING github.com host key (~/.ssh/known_hosts; origin remote ssh): $FIX_KEYS"
-expect_one "5.11 ssh gh value and ssh origin: the line names both" "$H" \
-	"MISSING github.com host key (~/.ssh/known_hosts; gh protocol ssh, origin remote ssh): $FIX_KEYS"
-H="$(build_home)"
-git -C "$H/anaiis-dotfiles" remote set-url origin "$ORIGIN_SSH"
-PROTO=https doctor "$H"
-assert_eq "5.12 ssh origin and a host key: exit 0" 0 "$RC"
-assert_eq "5.13 ssh origin and a host key: the ok line names the source" 1 \
-	"$(printf '%s\n' "$OUT" | grep -c '^ok github.com host key (origin remote ssh)$')"
-H="$(build_home)"
-doctor "$H"
-assert_eq "5.14 ssh gh value and a host key: the ok line names the source" 1 \
-	"$(printf '%s\n' "$OUT" | grep -c '^ok github.com host key (gh protocol ssh)$')"
-H="$(build_home)"
-rm "$H/.ssh/known_hosts"
-git -C "$H/anaiis-dotfiles" remote set-url origin 'ssh://git@github.com/anaiis-io/anaiis-dotfiles.git'
-PROTO=https expect_one "5.15 an ssh:// origin counts as ssh" "$H" \
-	"MISSING github.com host key (~/.ssh/known_hosts; origin remote ssh): $FIX_KEYS"
-H="$(build_home)"
-rm "$H/.ssh/known_hosts"
-git -C "$H/anaiis-dotfiles" remote remove origin
-PROTO=https doctor "$H"
-assert_eq "5.16 no origin remote and https gh value: exit 0" 0 "$RC"
-assert_eq "5.17 no origin remote: the ok line says so" 1 \
-	"$(printf '%s\n' "$OUT" | grep -c '^ok github.com host key (not needed: gh protocol https, origin none)')"
-H="$(build_home)"
-rm "$H/.ssh/known_hosts"
-git -C "$H/anaiis-dotfiles" remote set-url origin /srv/git/anaiis-dotfiles.git
-PROTO=https doctor "$H"
-assert_eq "5.18 an origin that is not a GitHub URL does not need the github.com key: exit 0" 0 "$RC"
-assert_eq "5.19 a non-GitHub origin: the ok line says other" 1 \
-	"$(printf '%s\n' "$OUT" | grep -c '^ok github.com host key (not needed: gh protocol https, origin other)')"
-# The gh value for github.com wins over the global value, as gh itself resolves it.
-H="$(build_home)"
-rm "$H/.ssh/known_hosts"
-PROTO=https PROTO_GLOBAL=ssh doctor "$H"
-assert_eq "5.20 global ssh but github.com https: exit 0" 0 "$RC"
-assert_eq "5.21 global ssh but github.com https: not needed" 1 \
-	"$(printf '%s\n' "$OUT" | grep -c '^ok github.com host key (not needed: gh protocol https, origin https)')"
+# 5. The GitHub host key. An SSH origin needs it too, whatever gh says (issue 16).
+KEY="MISSING github.com host key (~/.ssh/known_hosts;"
+NO_KEY="ok github.com host key (not needed:"
+nokey='rm "$H/.ssh/known_hosts";'
+origin() { git -C "$H.repo" remote set-url origin "$1"; }
+ssh='origin git@github.com:anaiis-io/anaiis-dotfiles.git;'
+row "5.1 ssh protocol, no known_hosts" "$nokey" "$KEY gh protocol ssh): $FIX_KEYS"
+row "5.2 ssh protocol, only another host" 'lines .ssh/known_hosts "example.org $KEYTEXT"' "$KEY gh protocol ssh): $FIX_KEYS"
+row "5.3 https everywhere" "$nokey PROTO=https" "$NO_KEY gh protocol https, origin https)"
+row "5.4 no protocol" "$nokey PROTO=" "$NO_KEY gh protocol unset, origin https)"
+row "5.5 no gh" "$nokey drop=gh" "$NO_KEY gh not found)"
+row "5.6 https protocol, ssh origin" "$nokey $ssh PROTO=https" "$KEY origin remote ssh): $FIX_KEYS"
+row "5.7 no protocol, ssh origin" "$nokey $ssh PROTO=" "$KEY origin remote ssh): $FIX_KEYS"
+row "5.8 both ssh" "$nokey $ssh" "$KEY gh protocol ssh, origin remote ssh): $FIX_KEYS"
+row "5.9 ssh origin with a key" "$ssh PROTO=https" "ok github.com host key (origin remote ssh)"
+row "5.10 an ssh:// origin" "$nokey PROTO=https; origin ssh://git@github.com/anaiis-io/anaiis-dotfiles.git" "$KEY origin remote ssh): $FIX_KEYS"
+row "5.11 no origin" "$nokey PROTO=https; git -C \"\$H.repo\" remote remove origin" "$NO_KEY gh protocol https, origin none)"
+row "5.12 an origin that is not GitHub" "$nokey PROTO=https; origin /srv/git/anaiis-dotfiles.git" "$NO_KEY gh protocol https, origin other)"
+row "5.13 the value for github.com wins over the global one, as in gh" "$nokey PROTO=https; PROTO_GLOBAL=ssh" "$NO_KEY gh protocol https, origin https)"
 
-echo "--- 6. Claude Code version"
-# onFailure support starts at 2.1.295. Each case below fails a different wrong comparison: a lexical
-# compare of the patch (1000 against 295), a compare of the patch alone, or a compare of the minor alone.
-FIX_CLAUDE='update Claude Code'
-H="$(build_home)"
-CLAUDE_V="2.1.294 (Claude Code)" expect_one "6.1 one patch below the minimum" "$H" "MISSING claude version: $FIX_CLAUDE"
-CLAUDE_V="2.0.999 (Claude Code)" expect_one "6.2 an older minor with a high patch" "$H" "MISSING claude version: $FIX_CLAUDE"
-CLAUDE_V="1.9.9999 (Claude Code)" expect_one "6.3 an older major" "$H" "MISSING claude version: $FIX_CLAUDE"
-CLAUDE_V="" expect_one "6.4 the output is empty" "$H" "MISSING claude version: $FIX_CLAUDE"
-CLAUDE_V="not a version" expect_one "6.5 the output is not a version" "$H" "MISSING claude version: $FIX_CLAUDE"
-CLAUDE_V="2.1 (Claude Code)" expect_one "6.6 the version has two parts" "$H" "MISSING claude version: $FIX_CLAUDE"
-CLAUDE_V="2.1.295.1 (Claude Code)" expect_one "6.7 the version has four parts" "$H" "MISSING claude version: $FIX_CLAUDE"
-for v in 2.1.295 2.1.1000 2.2.0 3.0.0 2.1.318; do
-	CLAUDE_V="$v (Claude Code)" doctor "$H"
-	assert_eq "6.8 $v is accepted: exit 0" 0 "$RC"
-	assert_eq "6.8 $v is accepted: the ok line names it" 1 "$(printf '%s\n' "$OUT" | grep -c "^ok claude version $v\$")"
+# 6. The Claude Code version. 2.1.295 is the first with onFailure. Text order puts 1000 before 295.
+for v in 2.1.294 2.0.999 1.9.9999 "" "not a version" 2.1 2.1.295.1; do
+	row "6.1 version '$v' is too old or no version" 'CLAUDE_V="$v${v:+ (Claude Code)}"' "MISSING claude version: update Claude Code"
 done
-BIN_DIR="$TMPD/bin-noclaude" doctor "$H"
-assert_eq "6.9 no claude: exit 0" 0 "$RC"
-assert_eq "6.10 no claude: the ok line says so" 1 "$(printf '%s\n' "$OUT" | grep -c '^ok claude version (not needed: claude not found)')"
+for v in 2.1.295 2.1.1000 2.2.0 3.0.0; do
+	row "6.2 version $v is fine" 'CLAUDE_V="$v (Claude Code)"' "ok claude version $v"
+done
+row "6.3 no claude" 'drop=claude' "ok claude version (not needed: claude not found)"
 
-echo "--- 7. harness bash (check 7)"
-# Why: the harness runs on one approved Homebrew bash major. A pin in settings.json (env.CLAUDE_CODE_SHELL)
-# selects the shell of the Bash tool, and every hook command starts with the pin prefix. A lost pin, a
-# bash 4, or a bash 6 that nobody approved must show up as a gap. The wrong majors come from
-# APPROVED_BASH_MAJORS (see the top of this file), so approving another major needs no edit here.
+# 7. The harness bash: a lost pin, or a major that nobody approved, is a gap.
 FIX_PIN='set env.CLAUDE_CODE_SHELL in ~/anaiis-dotfiles/claude/settings.json to the Homebrew bash path, for example /opt/homebrew/bin/bash'
-FIX_MAJOR='install an approved bash (brew install bash), or approve this major by editing APPROVED_BASH_MAJORS in ~/anaiis-dotfiles/claude/scripts/bootstrap-doctor.sh'
-# shellcheck disable=SC2016 # ${...} stays literal: it is the text that the doctor prints
-FIX_PREFIX='start each command in ~/anaiis-dotfiles/claude/settings.json with ${CLAUDE_CODE_SHELL:-bash} (a bare bash follows PATH)'
-# edit_settings <home> <jq filter>: rewrite the fixture settings.json.
-edit_settings() {
-	jq "$2" "$1/anaiis-dotfiles/claude/settings.json" >"$TMPD/edit.json" && mv "$TMPD/edit.json" "$1/anaiis-dotfiles/claude/settings.json"
-}
+FIX_MAJOR="approved: $APPROVED): install an approved bash (brew install bash), or approve this major by editing APPROVED_BASH_MAJORS in ~/anaiis-dotfiles/claude/scripts/bootstrap-doctor.sh"
+row "7.1 no pin" 'settings "del(.env)"' "MISSING harness bash pin (env.CLAUDE_CODE_SHELL absent in ~/.claude/settings.json): $FIX_PIN"
+row "7.2 the pin is no file" 'settings ".env.CLAUDE_CODE_SHELL = \"/none/bash\""' "MISSING harness bash pin (/none/bash is not an executable file): $FIX_PIN"
+row "7.2b the pin is a file that nobody can run" 'settings ".env.CLAUDE_CODE_SHELL = \"$TMPD/hostkey\""' "MISSING harness bash pin ($TMPD/hostkey is not an executable file): $FIX_PIN"
+row "7.3 a major below the list" 'BASH_V=$((FIRST - 1))' "MISSING harness bash $STUB_PIN (major $((FIRST - 1)), $FIX_MAJOR"
+row "7.4 a major above the list" 'BASH_V=$HIGH' "MISSING harness bash $STUB_PIN (major $HIGH, $FIX_MAJOR"
+row "7.5 the pin prints nothing" 'BASH_V=' "MISSING harness bash $STUB_PIN (major unknown, $FIX_MAJOR"
+row "7.6 one of three commands starts with a bare bash" 'settings ".hooks.Stop[0].hooks += [{command: \"bash b.sh\"}]"' \
+	'MISSING hook commands without the pin prefix (1 of 3): start each command in ~/anaiis-dotfiles/claude/settings.json with ${CLAUDE_CODE_SHELL:-bash} (a bare bash follows PATH)'
 
-H="$(build_home)"
-doctor "$H"
-assert_eq "7.1 healthy: the pin line names the path and the major" 1 "$(printf '%s\n' "$OUT" | grep -c "^ok harness bash $STUB_PIN (major $FIRST)\$")"
-assert_eq "7.2 healthy: the prefix line counts the commands" 1 "$(printf '%s\n' "$OUT" | grep -c '^ok hook commands start with the pin prefix (2)$')"
-H="$(build_home)"
-edit_settings "$H" 'del(.env)'
-expect_one "7.3 the pin is absent" "$H" "MISSING harness bash pin (env.CLAUDE_CODE_SHELL absent in ~/.claude/settings.json): $FIX_PIN"
-H="$(build_home)"
-edit_settings "$H" ".env.CLAUDE_CODE_SHELL = \"$TMPD/no-such-bash\""
-expect_one "7.4 the pin path is not an executable file" "$H" "MISSING harness bash pin ($TMPD/no-such-bash is not an executable file): $FIX_PIN"
-H="$(build_home)"
-STUB_BASH_V="$LOW" expect_one "7.5 the pin runs a major below the approved list" "$H" \
-	"MISSING harness bash $STUB_PIN (major $LOW, approved: $APPROVED): $FIX_MAJOR"
-STUB_BASH_V="$HIGH" expect_one "7.6 the pin runs a major above the approved list" "$H" \
-	"MISSING harness bash $STUB_PIN (major $HIGH, approved: $APPROVED): $FIX_MAJOR"
-STUB_BASH_V="" expect_one "7.7 the pin prints no major" "$H" \
-	"MISSING harness bash $STUB_PIN (major unknown, approved: $APPROVED): $FIX_MAJOR"
-H="$(build_home)"
-# shellcheck disable=SC2016 # $HOME stays literal: it is the text that settings.json holds
-edit_settings "$H" '.hooks.Stop[0].hooks += [{"type": "command", "command": "bash $HOME/.claude/hooks/b.sh"}]'
-expect_one "7.8 one of three commands starts with a bare bash" "$H" "MISSING hook commands without the pin prefix (1 of 3): $FIX_PREFIX"
-H="$(build_home)"
-printf '{"enabledPlugins": {"alpha@mk1": ' >"$H/anaiis-dotfiles/claude/settings.json"
-doctor "$H"
-assert_eq "7.9 settings.json is not valid JSON: check 7 adds no line to the plugin gap" 1 "$(miss_count)"
+# 8. sqlfmt. The hooks skip SQL without it, so its gaps are only a WARN.
+FIX_SQLFMT='uv tool install shandy-sqlfmt'
+row "8.1 no sqlfmt" 'drop=sqlfmt' "WARN sqlfmt (absent: the hooks skip SQL formatting): $FIX_SQLFMT"
+row "8.2 only in ~/.local/bin, where uv puts it" 'drop=sqlfmt; mkdir -p "$H/.local/bin"; ln -s "$TMPD/stub/sqlfmt" "$H/.local/bin/"'
+row "8.3 it does not run" 'SQLFMT_V=' "WARN sqlfmt ($TMPD/bin-nothing/sqlfmt does not run): $FIX_SQLFMT"
+row "8.4 it prints other text" 'SQLFMT_V="usage: sqlfmt"' "WARN sqlfmt ($TMPD/bin-nothing/sqlfmt does not run): $FIX_SQLFMT"
 
-echo "--- 8. a fresh HOME reports every gap and changes nothing"
-HF="$(mktemp -d "$TMPD/home.XXXXXX")"
-mkdir -p "$HF/.claude"
-SNAPF="$(snapshot "$HF")"
-doctor "$HF"
-assert_eq "8.1 exit code 1" 1 "$RC"
-# 1 bashrc + 1 login + 8 links + 1 plugin list + 1 host key. Check 7 adds none: no settings.json to read.
-assert_eq "8.2 twelve MISSING lines" 12 "$(miss_count)"
-assert_eq "8.3 summary counts the same gaps" "doctor: 12 missing" "$(printf '%s\n' "$OUT" | tail -n 1)"
-assert_eq "8.4 the HOME is unchanged" "$SNAPF" "$(snapshot "$HF")"
-assert_eq "8.5 the absent memory folder is a WARN, not a gap" 1 "$(printf '%s\n' "$OUT" | grep -c '^WARN ~/.claude/memory (absent): ' || true)"
+# 9. The employer terms file. Without it, tests/test-public-tree.sh skips a check and looks green (issue 15).
+FIX_TERMS='list one employer term per line in ~/.config/anaiis-dotfiles/employer-terms.txt, or set EMPLOYER_TERMS_FILE. Without terms, tests/test-public-tree.sh skips its employer check.'
+row "9.1 no file" 'rm "$H/.config/anaiis-dotfiles/employer-terms.txt"' "WARN employer terms file (absent): $FIX_TERMS"
+row "9.2 only blank lines" 'lines .config/anaiis-dotfiles/employer-terms.txt "" "  "' "WARN employer terms file (empty): $FIX_TERMS"
+row "9.3 EMPLOYER_TERMS_FILE names the file" 'mv "$H/.config/anaiis-dotfiles/employer-terms.txt" "$H/own.txt"; TERMS_ENV="$H/own.txt"'
+row "9.4 XDG_CONFIG_HOME moves the folder" 'mv "$H/.config" "$H/xdg"; TERMS_XDG="$H/xdg"'
+row "9.5 EMPLOYER_TERMS_FILE names no file" 'TERMS_ENV="$H/none"' "WARN employer terms file (absent): $FIX_TERMS"
 
-echo "--- 9. the local memory folder"
-# The repo stops tracking claude/memory/, so ~/.claude/memory is a real folder on each machine. A new
-# machine has no memory yet, so an absent folder is a WARN. A link is the state before install.sh
-# converts it, so it is a WARN too. Neither counts as missing.
-warn_lines() { printf '%s\n' "$OUT" | grep '^WARN ' || true; }
-H="$(build_home)"
-rm -r "$H/.claude/memory"
-doctor "$H"
-assert_eq "9.1 absent: exit code 0" 0 "$RC"
-assert_eq "9.2 absent: the one WARN line" "WARN ~/.claude/memory (absent): $FIX_LINKS" "$(warn_lines)"
-assert_eq "9.3 absent: summary line" "doctor: 0 missing" "$(printf '%s\n' "$OUT" | tail -n 1)"
-H="$(build_home)"
-mv "$H/.claude/memory" "$H/anaiis-dotfiles/claude/memory"
-ln -s "$H/anaiis-dotfiles/claude/memory" "$H/.claude/memory"
-doctor "$H"
-assert_eq "9.4 old link: exit code 0" 0 "$RC"
-assert_eq "9.5 old link: the one WARN line" "WARN ~/.claude/memory (a link, not a local folder): $FIX_LINKS" "$(warn_lines)"
-assert_eq "9.6 old link: no ok line for the folder" 0 "$(printf '%s\n' "$OUT" | grep -c '^ok ~/.claude/memory' || true)"
-H="$(build_home)"
-rm -r "$H/.claude/memory"
-: >"$H/.claude/memory"
-doctor "$H"
-assert_eq "9.7 regular file: exit code 0" 0 "$RC"
-assert_eq "9.8 regular file: the one WARN line" "WARN ~/.claude/memory (not a folder): back it up and remove it, then $FIX_LINKS" "$(warn_lines)"
+# 10. The global git email. A work machine may keep a work address, so the gaps are only a WARN.
+UNSET="WARN git email (global user.email is unset): git config --global user.email"
+OTHER="WARN git email (pat@example.com is not a GitHub noreply address): git config --global user.email"
+UNKNOWN='<id>+<login>@users.noreply.github.com'
+email() { lines .gitconfig '[user]' "email = $1"; }
+row "10.1 the short noreply form" 'email octo@users.noreply.github.com' "ok git email octo@users.noreply.github.com"
+row "10.2 no email" 'rm "$H/.gitconfig"' "$UNSET $UNKNOWN"
+row "10.3 an empty email" 'email ""' "$UNSET $UNKNOWN"
+row "10.4 no email, gh is signed in: the fix holds the address" 'rm "$H/.gitconfig"; GH_USER=$NOREPLY' "$UNSET $NOREPLY"
+row "10.5 no email, no gh" 'rm "$H/.gitconfig"; GH_USER=$NOREPLY; drop=gh' "$NO_KEY gh not found)
+$UNSET $UNKNOWN"
+row "10.6 a work address" 'email pat@example.com' "$OTHER $UNKNOWN"
+row "10.7 a work address, gh is signed in" 'email pat@example.com; GH_USER=$NOREPLY' "$OTHER $NOREPLY"
+row "10.8 a look-alike domain" 'email octo@users.noreply.github.com.evil.io' \
+	"WARN git email (octo@users.noreply.github.com.evil.io is not a GitHub noreply address): git config --global user.email $UNKNOWN"
+# The helper asks gh over the network, so only a WARN may call it.
+row "10.9 a good email: gh is not asked" 'GH_LOG="$TMPD/gh.good"'
+row "10.10 an empty email: gh is asked" 'email ""; GH_LOG="$TMPD/gh.empty"' "$UNSET $UNKNOWN"
+
+row "11. a fresh HOME reports every gap" 'rm -r "$H"; mkdir -p "$H/.claude"' "MISSING ~/.bashrc (absent): $FIX_BASHRC
+MISSING login shell file (no ~/.bash_profile, ~/.bash_login, or ~/.profile): $FIX_BASHRC
+$(for name in $NAMES; do echo "MISSING ~/.claude/$name (absent): $FIX_LINKS"; done)
+WARN ~/.claude/memory (absent): $FIX_LINKS
+MISSING plugin list (~/.claude/settings.json absent): $FIX_LINKS
+$KEY gh protocol ssh): $FIX_KEYS
+WARN employer terms file (absent): $FIX_TERMS
+$UNSET $UNKNOWN
+-4 lines"
+
+wait
+for i in "${!ROWS[@]}"; do
+	assert_eq "${ROWS[i]}" "${WANT[i]}" "$(cat "$TMPD/out.$i")"
+done
+assert_eq "10.11 the calls of gh in 10.9 and 10.10" "0 1" "$(cat "$TMPD/gh.good" 2>/dev/null | grep -c .) $(grep -c . "$TMPD/gh.empty")"
 
 if [ -n "${COV:-}" ]; then
 	cov_end
 	cov_report "$DOCTOR"
 fi
-
-echo "--- 10. sqlfmt"
-# The post-edit hook and the pre-commit hook skip SQL formatting without sqlfmt, so a gap is a WARN,
-# not missing. The doctor looks where the hooks look: PATH, then ~/.local/bin (uv tool install).
-FIX_SQLFMT='uv tool install shandy-sqlfmt'
-doctor "$H0"
-assert_eq "10.1 on PATH: the ok line names the version" 1 "$(printf '%s\n' "$OUT" | grep -c '^ok sqlfmt 0\.32\.0$' || true)"
-BIN_DIR="$TMPD/bin-nosqlfmt" doctor "$H0"
-assert_eq "10.2 absent: exit code 0" 0 "$RC"
-assert_eq "10.3 absent: the one WARN line" "WARN sqlfmt (absent: the hooks skip SQL formatting): $FIX_SQLFMT" "$(warn_lines)"
-assert_eq "10.4 absent: summary line" "doctor: 0 missing" "$(printf '%s\n' "$OUT" | tail -n 1)"
-H="$(build_home)"
-mkdir -p "$H/.local/bin"
-ln -s "$TMPD/stub/sqlfmt" "$H/.local/bin/sqlfmt"
-BIN_DIR="$TMPD/bin-nosqlfmt" doctor "$H"
-assert_eq "10.5 only in ~/.local/bin: the ok line names the version" 1 "$(printf '%s\n' "$OUT" | grep -c '^ok sqlfmt 0\.32\.0$' || true)"
-assert_eq "10.6 only in ~/.local/bin: no WARN line" "" "$(warn_lines)"
-SQLFMT_V="" doctor "$H0"
-assert_eq "10.7 --version fails: exit code 0" 0 "$RC"
-assert_eq "10.8 --version fails: the one WARN line" "WARN sqlfmt ($TMPD/bin/sqlfmt does not run): $FIX_SQLFMT" "$(warn_lines)"
-SQLFMT_V="usage: sqlfmt [OPTIONS]" doctor "$H0"
-assert_eq "10.9 other text: the one WARN line" "WARN sqlfmt ($TMPD/bin/sqlfmt does not run): $FIX_SQLFMT" "$(warn_lines)"
-
-echo "--- 11. the employer terms file"
-# tests/test-public-tree.sh scans the tracked tree for the terms in this file, and it skips the scan when
-# the file is absent or empty. A reader could think the guard ran when it did not (issue 15). The doctor
-# reads the same path as that suite: EMPLOYER_TERMS_FILE, else $XDG_CONFIG_HOME or ~/.config, then
-# anaiis-dotfiles/employer-terms.txt. A gap is a WARN. The doctor never prints a term.
-FIX_TERMS='list one employer term per line in ~/.config/anaiis-dotfiles/employer-terms.txt, or set EMPLOYER_TERMS_FILE. Without terms, tests/test-public-tree.sh skips its employer check.'
-H="$(build_home)"
-doctor "$H"
-assert_eq "11.1 a file with a term: the ok line" 1 "$(printf '%s\n' "$OUT" | grep -c '^ok employer terms file$' || true)"
-assert_eq "11.2 a file with a term: no WARN line" "" "$(warn_lines)"
-assert_eq "11.3 the output never holds a term" 0 "$(printf '%s\n' "$OUT" | grep -c -F -- "$TERM_SECRET" || true)"
-H="$(build_home)"
-rm "$H/.config/anaiis-dotfiles/employer-terms.txt"
-SNAPT="$(snapshot "$H")"
-doctor "$H"
-assert_eq "11.4 absent: exit code 0" 0 "$RC"
-assert_eq "11.5 absent: the one WARN line" "WARN employer terms file (absent): $FIX_TERMS" "$(warn_lines)"
-assert_eq "11.6 absent: summary line" "doctor: 0 missing" "$(printf '%s\n' "$OUT" | tail -n 1)"
-assert_eq "11.7 absent: the HOME is unchanged" "$SNAPT" "$(snapshot "$H")"
-printf '\n  \n\t\n' >"$H/.config/anaiis-dotfiles/employer-terms.txt"
-doctor "$H"
-assert_eq "11.8 only blank lines: the one WARN line" "WARN employer terms file (empty): $FIX_TERMS" "$(warn_lines)"
-assert_eq "11.9 only blank lines: exit code 0" 0 "$RC"
-H="$(build_home)"
-rm "$H/.config/anaiis-dotfiles/employer-terms.txt"
-printf '%s\n' "$TERM_SECRET" >"$H/custom-terms.txt"
-TERMS_ENV="$H/custom-terms.txt" doctor "$H"
-assert_eq "11.10 EMPLOYER_TERMS_FILE names the file: the ok line" 1 "$(printf '%s\n' "$OUT" | grep -c '^ok employer terms file$' || true)"
-mkdir -p "$H/xdg/anaiis-dotfiles"
-printf '%s\n' "$TERM_SECRET" >"$H/xdg/anaiis-dotfiles/employer-terms.txt"
-TERMS_XDG="$H/xdg" doctor "$H"
-assert_eq "11.11 XDG_CONFIG_HOME moves the default folder: the ok line" 1 "$(printf '%s\n' "$OUT" | grep -c '^ok employer terms file$' || true)"
-TERMS_ENV="$H/missing.txt" doctor "$H"
-assert_eq "11.12 EMPLOYER_TERMS_FILE names an absent file: the WARN line" "WARN employer terms file (absent): $FIX_TERMS" "$(warn_lines)"
-
-echo "--- 12. the global git email"
-# The README (section "Install") sets user.email in the git config of the machine, and nothing else
-# checks it. A machine that skips it commits as $USER@host or as a stale work address, also in public
-# repos. A gap is a WARN, not missing: a work machine may keep a work address on purpose. The fix names the derived address when the
-# helper finds one (a signed-in gh), else the placeholder.
-FIX_EMAIL_PLACEHOLDER='git config --global user.email <id>+<login>@users.noreply.github.com'
-FIX_EMAIL_DERIVED="git config --global user.email $GIT_NOREPLY"
-doctor "$H0"
-assert_eq "12.1 a noreply address: the ok line names it" 1 "$(printf '%s\n' "$OUT" | grep -cFx "ok git email $GIT_NOREPLY" || true)"
-assert_eq "12.2 a noreply address: no WARN line" "" "$(warn_lines)"
-H="$(build_home)"
-printf '[user]\n\temail = octo@users.noreply.github.com\n' >"$H/.gitconfig"
-doctor "$H"
-assert_eq "12.3 the <login> noreply shape is ok too" 1 "$(printf '%s\n' "$OUT" | grep -cFx 'ok git email octo@users.noreply.github.com' || true)"
-
-H="$(build_home)"
-rm "$H/.gitconfig"
-SNAP12="$(snapshot "$H")"
-doctor "$H"
-assert_eq "12.4 unset: exit code 0" 0 "$RC"
-assert_eq "12.5 unset: the one WARN line names the placeholder fix" \
-	"WARN git email (global user.email is unset): $FIX_EMAIL_PLACEHOLDER" "$(warn_lines)"
-assert_eq "12.6 unset: summary line" "doctor: 0 missing" "$(printf '%s\n' "$OUT" | tail -n 1)"
-assert_eq "12.7 unset: no ok line for the git email" 0 "$(printf '%s\n' "$OUT" | grep -c '^ok git email' || true)"
-assert_eq "12.8 the check changes nothing in the HOME" "$SNAP12" "$(snapshot "$H")"
-GH_USER="$GIT_NOREPLY" doctor "$H"
-assert_eq "12.9 unset with a signed-in gh: the fix names the derived address" \
-	"WARN git email (global user.email is unset): $FIX_EMAIL_DERIVED" "$(warn_lines)"
-BIN_DIR="$TMPD/bin-nogh" GH_USER="$GIT_NOREPLY" doctor "$H"
-assert_eq "12.10 unset without gh: the fix keeps the placeholder" \
-	"WARN git email (global user.email is unset): $FIX_EMAIL_PLACEHOLDER" "$(warn_lines)"
-
-H="$(build_home)"
-printf '[user]\n\temail = pat@example.com\n' >"$H/.gitconfig"
-doctor "$H"
-assert_eq "12.11 a work address: exit code 0" 0 "$RC"
-assert_eq "12.12 a work address: the one WARN line names the address and the fix" \
-	"WARN git email (pat@example.com is not a GitHub noreply address): $FIX_EMAIL_PLACEHOLDER" "$(warn_lines)"
-assert_eq "12.13 a work address: no MISSING line, summary line" "0 doctor: 0 missing" \
-	"$(miss_count) $(printf '%s\n' "$OUT" | tail -n 1)"
-assert_eq "12.14 a work address: no ok line for the git email" 0 "$(printf '%s\n' "$OUT" | grep -c '^ok git email' || true)"
-GH_USER="$GIT_NOREPLY" doctor "$H"
-assert_eq "12.15 a work address with a signed-in gh: the fix names the derived address" \
-	"WARN git email (pat@example.com is not a GitHub noreply address): $FIX_EMAIL_DERIVED" "$(warn_lines)"
-H="$(build_home)"
-printf '[user]\n\temail = octo@users.noreply.github.com.evil.io\n' >"$H/.gitconfig"
-doctor "$H"
-assert_eq "12.16 a look-alike domain is a WARN" 1 "$(warn_lines | grep -c '^WARN git email (octo@users.noreply.github.com.evil.io is not' || true)"
-H="$(build_home)"
-printf '[user]\n\temail =\n' >"$H/.gitconfig"
-doctor "$H"
-assert_eq "12.17 an empty value counts as unset" "WARN git email (global user.email is unset): $FIX_EMAIL_PLACEHOLDER" "$(warn_lines)"
-# The helper asks gh for the network. The ok branch has no use for the answer, so it never calls gh.
-rm -f "$TMPD/gh-api-user.log"
-GH_LOG="$TMPD/gh-api-user.log" doctor "$H0"
-assert_eq "12.18 a noreply address: the doctor does not call gh api user" 0 "$({ cat "$TMPD/gh-api-user.log" 2>/dev/null || true; } | grep -c 'api user' || true)"
-GH_LOG="$TMPD/gh-api-user.log" doctor "$H"
-assert_eq "12.19 an empty address: the doctor calls gh api user once, for the fix text" 1 "$({ cat "$TMPD/gh-api-user.log" 2>/dev/null || true; } | grep -c 'api user' || true)"
 
 summary
