@@ -101,6 +101,7 @@ if [ -e "$file" ] && [ "$force" -eq 0 ]; then
 	echo "stub brew: $file exists; use --force" >&2
 	exit 1
 fi
+sleep "${STUB_SLEEP:-0}"
 cat "$STUB_DUMP" >"$file"
 echo dump >>"$STUB_CALLS"
 EOF
@@ -242,6 +243,30 @@ out="$(sync_run refresh 2>&1)"
 assert_eq "5.12 refresh stays silent when the file did not change" "" "$out"
 assert_eq "5.13 refresh ran brew a third time" 3 "$(calls)"
 
+echo "--- 5b. shells that start at the same moment add an entry once"
+# Two terminals opened together both passed the daily check, and each appended the same line.
+write_brewfile
+rm -f "$CALLS" "$STAMP"
+printf 'uv "engine", source: "git+https://example.com/engine@v1"\n' >"$DUMP"
+export STUB_SLEEP=0.3
+for _ in 1 2 3 4 5 6; do sync_run refresh >/dev/null 2>&1 & done
+wait
+unset STUB_SLEEP
+assert_eq "5b.1 brew ran once" 1 "$(calls)"
+assert_eq "5b.2 the new entry is in the file once" 1 "$(grep -c '^uv "engine"' "$BF")"
+touch -t 200001010000 "$STAMP" "$STAMP.lock"
+sync_run refresh >/dev/null 2>&1
+assert_eq "5b.3 a lock file left by a killed shell does not stop the next day" 2 "$(calls)"
+touch -t 200001010000 "$STAMP"
+(
+	exec 9>"$STAMP.lock"
+	/usr/bin/lockf -s -t 0 9
+	sync_run refresh >/dev/null 2>&1 9>&-
+)
+assert_eq "5b.4 a shell that holds the lock stops the others" 2 "$(calls)"
+sync_run refresh >/dev/null 2>&1
+assert_eq "5b.5 the skipped day is still due when the lock is free" 3 "$(calls)"
+
 echo "--- 6. refresh skips when a condition fails"
 write_brewfile
 rm -f "$CALLS" "$STAMP"
@@ -299,6 +324,12 @@ assert_eq "7.4 brew-sync.sh has no --force" 0 "$(grep -c -e '--force' "$BREW_SYN
 
 echo "--- 8. the real Brewfile is untouched"
 assert_eq "8.1 checksum of $REPO_DIR/Brewfile is unchanged" "$REAL_BREWFILE_SUM" "$(cksum <"$REPO_DIR/Brewfile")"
+
+echo "--- 9. the engine and its plugin have the same version"
+# The dump never changes an existing line, so an upgrade of the plugin could leave the old engine here.
+assert_eq "9.1 the Brewfile installs the psyche tag that settings.json pins" \
+	"$(jq -r '.extraKnownMarketplaces.psyche.source.ref' "$REPO_DIR/claude/settings.json")" \
+	"$(sed -n 's/^uv "psyche-harness".*@\(.*\)"$/\1/p' "$REPO_DIR/Brewfile")"
 
 if [ -n "${COV:-}" ]; then
 	cov_end
