@@ -15,7 +15,7 @@ cd "$REPO_DIR/claude/workflows" || exit 1
 
 # module-run.js with stub agent, workflow, and budget: no agent runs. $1 the args JSON, $2 a JSON list of replies,
 # one per agent call in order: {"stdout": "..."} for a command agent (it echoes the command), {"command": "..."} to
-# make it report another command, or {"ok": true, "notes": "..."} for a PM agent. $3 (optional) fields of the module-review result. Prints {calls, flows, result|error}.
+# make it report another command, or {"ok": true, "notes": "..."} for a PM agent. $3 (optional) fields of the module-review result, or {"throw": "..."}. Prints {calls, flows, result|error}.
 run_mr() {
 	node --input-type=module -e '
 import { readFileSync } from "node:fs"
@@ -34,7 +34,7 @@ async function agent(prompt, opts) {
 	if (rep.ok !== undefined) return rep
 	return { command: rep.command ?? cmd, exit_code: rep.exit ?? 0, stdout: rep.stdout }
 }
-async function workflow(ref, a) { flows.push({ ref, a }); return { stage: a.stage, result: { cause: "c", commits: ["c1"], gate_command_fault: false, skills: [], lacked: "", ...sub } } }
+async function workflow(ref, a) { flows.push({ ref, a }); if (sub.throw) throw new Error(sub.throw); return { stage: a.stage, result: { cause: "c", commits: ["c1"], gate_command_fault: false, skills: [], lacked: "", ...sub } } }
 const budget = { spent: () => spent }
 try {
 	const result = await new AsyncFunction("args", "agent", "parallel", "phase", "log", "workflow", "budget", src)(args, agent, null, () => {}, () => {}, workflow, budget)
@@ -139,6 +139,10 @@ assert "a mark with a changed exit code stops the run (got: $out)" holds "$out" 
 FIX="$(sign '{"status":"run","step":{"n":5,"id":"fix","kind":"claude","action":"run","stage":"fix","model":"claude-opus-5-6","effort":"high","base":"b0","brief":"/m/b","review":"/m/r","pushed":true,"inputs":["/m/f"],"verdicts":"/m/v","ids":["CR-1"],"mark":"MARK-FIX"}}' 1)"
 out="$(run_mr "$ARGS" "$(jq -nc --arg a "$FIX" --arg b "$WAITS" '[{stdout:$a},{stdout:$b}]')" 2>&1)"
 assert "an accepted finding that does not come back fixed fails the step (got: $out)" holds "$out" '.calls[1].cmd == "MARK-FIX --rc 1 --tokens 0 --summary not_fixed_CR-1" and .flows[0].a.verdicts == "/m/v"'
+out2="$(run_mr "$ARGS" "$(jq -nc --arg a "$FIX" --arg b "$WAITS" '[{stdout:$a},{stdout:$b}]')" '{"lacked":"Edit"}' 2>&1)"
+assert "a fix that is open for a missing tool names the tool (got: $out2)" holds "$out2" '.calls[1].cmd | endswith("--rc 1 --tokens 0 --summary lacks_Edit_not_fixed_CR-1")'
+out2="$(run_mr "$ARGS" "$(jq -nc --arg a "$FIX" --arg b "$WAITS" '[{stdout:$a},{stdout:$b}]')" '{"throw":"no such agent"}' 2>&1)"
+assert "a fix with no result gives the error (got: $out2)" holds "$out2" '.calls[1].cmd | endswith("--rc 1 --tokens 0 --summary no_result_no_such_agent")'
 assert "module-review learns from the core that the branch is published" holds "$out" '.flows[0].a.pushed == true'
 UNKNOWN="$(sign "$(jq -c '.next.step.task = "nope"' <<<"$DOCS")" 1)"
 out="$(run_mr "$ARGS" "$(jq -nc --arg a "$UNKNOWN" '[{stdout:$a}]')" 2>&1)"

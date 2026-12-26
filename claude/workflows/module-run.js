@@ -25,7 +25,7 @@ export const meta = {
 const A = args ?? {}
 // The id of this file: fnv of its text without this line. A session keeps this file in memory, and the core reads the id on
 // disk, so an old copy cannot run with new files. After an edit, tests/test-workflow-run.sh prints the new id.
-const SELF = 'dbabb113'
+const SELF = 'a84f482c'
 // The core checks the same patterns again; these keep every command line free of shell syntax before it is built.
 const OK = {
   main: /^\/[A-Za-z0-9._/-]+$/, ticket: /^[A-Z]+-[1-9][0-9]*$/, slug: /^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]+(-[a-z0-9]+)*$/,
@@ -220,7 +220,7 @@ for (let i = 0; i < 100; i++) {
     const left = (s.ids ?? []).filter((id) => !(res?.fixed ?? []).some((x) => x.id === id))
     rc = res && !left.length && !(s.stage === 'repair' && res.gate_command_fault) ? 0 : 1
     if (left.length) log(`${s.id}: not fixed: ${left.join(' ')} ${JSON.stringify(res?.open ?? [])}`)
-    summary = left.length ? 'not fixed ' + left.join(' ') : res ? needs(res) + SUMMARY[s.stage](res) : 'no result ' + (out?.error ?? '')
+    summary = res ? needs(res) + (left.length ? 'not fixed ' + left.join(' ') : SUMMARY[s.stage](res)) : 'no result ' + (out?.error ?? '')
   } else {
     if (!Object.hasOwn(PROMPTS, s.task)) return { status: 'failed', step: s.id, evidence: 'unknown task ' + s.task, history }
     const res = await agent(L(PROMPTS[s.task](s), RULES), { label: s.id, phase: 'Run', agentType: s.task === 'docs' ? 'factory-docs' : 'factory-stage', schema: DONE, model: s.model, effort: s.effort })
