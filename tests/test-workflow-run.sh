@@ -82,6 +82,9 @@ assert "a missing tool and an extra skill open the summary (got: $out2)" holds "
 FAILED="$(sign '{"marked":{"id":"docs","status":"failed"},"next":{"status":"failed","step":{"id":"docs"},"evidence":null}}' 2)"
 out2="$(run_mr "$ARGS" "$(jq -nc --arg a "$(sign "$DOCS" 1)" --arg b "$FAILED" '[{stdout:$a},{ok:false,lacked:"mcp__x__Y",skills:[],notes:"no Linear"},{stdout:$b}]')" 2>&1)"
 assert "a step that failed for a missing tool names the tool in the result of the run (got: $out2)" holds "$out2" '.result.status == "failed" and .result.evidence == "docs: lacks mcp__x__Y; no Linear"'
+G1FAILED="$(sign '{"marked":{"id":"g1","status":"failed"},"next":{"status":"failed","step":{"id":"g1"},"evidence":null}}' 3)"
+out2="$(run_mr "$ARGS" "$(jq -nc --arg a "$(sign "$DOCS" 1)" --arg b "$(sign "{\"next\":$G1}" 2)" --arg c "$G1FAILED" '[{stdout:$a},{ok:true,lacked:"",skills:[],notes:"docs fine"},{stdout:$b},{stdout:$c}]')" 2>&1)"
+assert "a failed command does not get the reason of an earlier step (got: $out2)" holds "$out2" '.result.status == "failed" and .result.step == "g1" and (.result.evidence | not)'
 out2="$(run_mr "$ARGS" "$replies" '{"lacked":"None."}' 2>&1)"
 assert "the word none is no missing tool" holds "$out2" '.calls[2].cmd | contains("lacks") | not'
 assert "a PM step runs on its model" holds "$out" '.calls[3].model == "claude-sonnet-5-6" and .calls[3].label == "docs"'

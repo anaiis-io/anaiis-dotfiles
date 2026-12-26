@@ -25,7 +25,7 @@ export const meta = {
 const A = args ?? {}
 // The id of this file: fnv of its text without this line. A session keeps this file in memory, and the core reads the id on
 // disk, so an old copy cannot run with new files. After an edit, tests/test-workflow-run.sh prints the new id.
-const SELF = '23907a82'
+const SELF = 'dbabb113'
 // The core checks the same patterns again; these keep every command line free of shell syntax before it is built.
 const OK = {
   main: /^\/[A-Za-z0-9._/-]+$/, ticket: /^[A-Z]+-[1-9][0-9]*$/, slug: /^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]+(-[a-z0-9]+)*$/,
@@ -189,7 +189,7 @@ let r = await core(FIRST, 'next', SCRIPT, FIRST)
 if (!r) return { status: 'failed', evidence: NOCHECK, history: [] }
 if (A.dry) return r
 const history = []
-let last = '' // the summary of the last agent step: the reason, when that step failed
+let last = {} // the last agent step and its summary: the reason, when that step failed
 // After a step and its mark the state counter must rise; else the mark did not record, and the run stops.
 const after = (s, seq) => (!r ? { status: 'failed', step: s.id, evidence: NOCHECK, history }
   : r.seq > seq ? null : { status: 'failed', step: s.id, evidence: 'the mark of ' + s.id + ' did not record (seq ' + seq + ')', history })
@@ -198,7 +198,7 @@ const after = (s, seq) => (!r ? { status: 'failed', step: s.id, evidence: NOCHEC
 for (let i = 0; i < 100; i++) {
   const n = r.next ?? r
   if (r.marked) history.push(r.marked.id + ':' + r.marked.status)
-  if (n.status !== 'run') return { status: n.status, step: n.step?.id, evidence: n.evidence ?? (n.status === 'failed' ? last : undefined), history }
+  if (n.status !== 'run') return { status: n.status, step: n.step?.id, evidence: n.evidence ?? (n.status === 'failed' && last.id === n.step?.id ? last.text : undefined), history }
   const s = n.step, seq = r.seq
   log(`step ${s.n} ${s.id} (${s.action}) on ${s.model}/${s.effort}`)
   if (s.kind === 'script') {
@@ -228,8 +228,8 @@ for (let i = 0; i < 100; i++) {
     rc = res?.ok ? 0 : 1
     summary = res ? needs(res) + res.notes : 'no result'
   }
-  last = `${s.id}: ${summary}`
-  log(last)
+  last = { id: s.id, text: `${s.id}: ${summary}` }
+  log(last.text)
   r = await record(`${s.mark} --rc ${rc} --tokens ${Math.max(0, budget.spent() - t0)} --summary ${clean(summary)}`, 'mark ' + s.id, seq)
   const stop = after(s, seq)
   if (stop) return stop
