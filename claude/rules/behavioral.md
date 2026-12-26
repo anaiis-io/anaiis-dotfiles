@@ -73,7 +73,7 @@ Read-only means the command writes nothing, prints no secret, and does not touch
 
 | Error | A variant is | Report at once when |
 |---|---|---|
-| Guard or hook block | Remove the token the message names, or use the tool it names. Split a command only to find a false-positive token. | The message says the action is destructive or reads a secret. |
+| Guard or hook block | Use the safe way that the message names. | The message names no safe way, or it says that only the user does the action. |
 | Syntax, flag, or reserved-word error | Read the usage text or the dialect error, fix the command, send it again. | Never. |
 | Not found | Check the spelling, the working directory, the branch, and the project or region. List the parent. | The parent list shows the object is absent. |
 | Access denied | Confirm the identity and project. Then confirm the object exists by a second read path (`describe`, `INFORMATION_SCHEMA`, a dry run). | Two paths return the same denial that names a missing permission. |
@@ -81,7 +81,7 @@ Read-only means the command writes nothing, prints no secret, and does not touch
 | Expired login | None. | The first failure. Give the user the login command. |
 | Tool unavailable (`No such tool`) | Use the tool that the message names. | The first failure. Do not call that tool again in this session. |
 
-Some "not found" errors are access errors. BigQuery returns "Not found" for a dataset that the identity cannot list. If a resource must exist, make the second attempt an access check. The secrets guard matches text, so a word such as `credentials` or `process.env` can trigger it when the command holds no secret.
+Some "not found" errors are access errors. BigQuery returns "Not found" for a dataset that the identity cannot list. If a resource must exist, make the second attempt an access check.
 
 Never route around a denial. Do not switch identity, impersonate a service account, grant access, or encode a command to pass a guard.
 

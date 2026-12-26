@@ -1,0 +1,8 @@
+# One width for the Python files of this repo (hooks, scripts, tests).
+line-length = 120
+
+[format]
+skip-magic-trailing-comma = true
+
+[lint.isort]
+split-on-trailing-comma = false

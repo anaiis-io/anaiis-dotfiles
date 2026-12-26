@@ -66,7 +66,7 @@ if [ -n "${COV:-}" ]; then
 fi
 
 # ---- Tools on PATH ----------------------------------------------------------
-# The doctor may call only: dirname basename readlink grep jq gh git ssh-keygen claude sqlfmt. Each PATH folder
+# The doctor may call only: dirname basename readlink grep jq gh git python3 ssh-keygen claude sqlfmt. Each PATH folder
 # below links just those that a case needs. Without gh, jq, or claude on PATH, the doctor sees them as absent.
 mkdir -p "$TMPD/stub"
 cat >"$TMPD/stub/gh" <<'EOF'
@@ -148,11 +148,12 @@ make_bin() {
 		ln -s "$real" "$dir/$tool"
 	done
 }
-make_bin "$TMPD/bin" dirname basename readlink grep git jq ssh-keygen gh claude sqlfmt
-make_bin "$TMPD/bin-nogh" dirname basename readlink grep git jq ssh-keygen claude sqlfmt
-make_bin "$TMPD/bin-nojq" dirname basename readlink grep git ssh-keygen gh claude sqlfmt
-make_bin "$TMPD/bin-noclaude" dirname basename readlink grep git jq ssh-keygen gh sqlfmt
-make_bin "$TMPD/bin-nosqlfmt" dirname basename readlink grep git jq ssh-keygen gh claude
+make_bin "$TMPD/bin" dirname basename readlink grep git python3 jq ssh-keygen gh claude sqlfmt
+make_bin "$TMPD/bin-nogh" dirname basename readlink grep git python3 jq ssh-keygen claude sqlfmt
+make_bin "$TMPD/bin-nojq" dirname basename readlink grep git python3 ssh-keygen gh claude sqlfmt
+make_bin "$TMPD/bin-nopython" dirname basename readlink grep git jq ssh-keygen gh claude sqlfmt
+make_bin "$TMPD/bin-noclaude" dirname basename readlink grep git python3 jq ssh-keygen gh sqlfmt
+make_bin "$TMPD/bin-nosqlfmt" dirname basename readlink grep git python3 jq ssh-keygen gh claude
 
 # ---- Fixture HOME -----------------------------------------------------------
 ssh-keygen -q -t ed25519 -N '' -C '' -f "$TMPD/hostkey" >/dev/null
@@ -411,6 +412,7 @@ assert_eq "4.3 no enabled plugin: exit 0" 0 "$RC"
 assert_eq "4.4 an ok line says none are enabled" 1 "$(printf '%s\n' "$OUT" | grep -c '^ok plugins (none enabled)')"
 H="$(build_home)"
 BIN_DIR="$TMPD/bin-nojq" expect_one "4.5 jq is not installed" "$H" "MISSING jq (needed to read the plugin list): brew install jq"
+BIN_DIR="$TMPD/bin-nopython" expect_one "4.6 python3 is not installed" "$H" "MISSING python3 3.9 or later (the guard hooks need it): xcode-select --install"
 
 echo "--- 5. GitHub host key"
 H="$(build_home)"

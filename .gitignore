@@ -41,3 +41,5 @@ evals/ponytail/plugin
 evals/ponytail/rules/
 evals/ponytail/evals/*/case.yaml
 tmp/
+# Compiled Python of the hooks and tests
+__pycache__/

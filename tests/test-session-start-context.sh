@@ -193,7 +193,7 @@ T6_HOME=$(mktemp -d)
 T6_PROJ=$(mktemp -d)
 mkdir -p "$T6_HOME/.claude"
 
-T6_RESULT=$(make_input "compact" "t6-$$" "$T6_PROJ" | HOME="$T6_HOME" bash "$HOOK" 2>/dev/null)
+T6_RESULT=$(make_input "compact" "t6-$$" "$T6_PROJ" | env -i HOME="$T6_HOME" PATH="$PATH" bash "$HOOK" 2>/dev/null)
 rm -rf "$T6_HOME" "$T6_PROJ"
 assert_empty "T6: no output when nothing to deliver" "$T6_RESULT"
 
@@ -248,6 +248,18 @@ assert_contains "T9a: stale file found through a symlinked GLOBAL_DIR" "$T9_CTX"
 assert_eq "T9b: stamp advances once the advisory is genuinely emitted" "$T9_STAMP_AFTER" "$(date +%Y-%m-%d)"
 
 # ---- Summary ----------------------------------------------------------------
+
+echo
+echo "--- T10: secret variables are named, never shown"
+
+T10_HOME=$(mktemp -d)
+# A guard.py in the folder of the project must not run.
+printf 'raise SystemExit("project code")\n' >"$T10_HOME/guard.py"
+T10_CTX=$(cd "$T10_HOME" && make_input startup t10 /tmp | env -i HOME="$T10_HOME" PATH="$PATH" MY_API_TOKEN=made-up-value GITHUB_PAT=made-up-value MAX_OUTPUT_TOKENS=5 NPM_TOKEN_COUNT=5 \
+	CLAUDE_CODE_MESSAGING_TOKEN=x "$BASH" "$HOOK" | jq -r '.hookSpecificOutput.additionalContext')
+assert_contains "T10a: the name of the variable is in the context" "$T10_CTX" "can read them: GITHUB_PAT MY_API_TOKEN."
+assert_eq "T10b: the value is not" "$(grep -c made-up-value <<<"$T10_CTX")" 0
+rm -rf "$T10_HOME"
 
 echo
 echo "============================================================"

@@ -195,6 +195,11 @@ alias gc-authList='gcloud auth list'
 #
 # Tier names differ by family: turbo is high on Fable, xhigh on Opusplan and Opus.
 
+# 11.0 The macOS sandbox, on trial: the system refuses a write outside the project, cache, and temporary
+# folders and a read of a secret place, also from Python and Node. claude/sandbox.json holds the rules. Add --model to change the model.
+# Browser tests cannot start in it, so make and scripts/ run outside.
+alias claude-sandbox='claude --model opusplan --permission-mode bypassPermissions --settings "$HOME/anaiis-dotfiles/claude/sandbox.json"'
+
 # 11.1 Opusplan (claude-fast uses the exported effort)
 alias claude-fast='claude --model opusplan --permission-mode bypassPermissions'
 alias claude-turbo='CLAUDE_CODE_EFFORT_LEVEL=xhigh claude --model opusplan --permission-mode bypassPermissions'
