@@ -44,7 +44,7 @@ SOURCE_FILE = re.compile(r"\.(md|py|sh|ts|tsx|js|mjs|sql|r|html|css)$", re.IGNOR
 # A variable whose name says that it holds a secret. MAX_TOKENS and TOKEN_COUNT are numbers.
 SECRET_NAME = re.compile(
     r"TOKEN(?!S|IZ|_?COUNT|_?LIMIT)|SECRET|API_?KEY|ACCESS_KEY|PRIVATE_KEY|PASSWORD|PASSWD|_PASS$|_PAT$"
-    r"|DATABASE_URL|CONNECTION_STRING",
+    r"|PASSPHRASE|AUTH_CONFIG|(ENCRYPTION|SIGNING)_KEY|DATABASE_URL|CONNECTION_STRING",
     re.IGNORECASE,
 )
 
@@ -141,7 +141,8 @@ class State:
         self.places = places
         self.cwd = cwd
         self.env = env
-        self.branch = None  # set by a git checkout or git switch in this command
+        self.branches = {}  # repo -> branch, set by a git checkout or git switch in this command
+        self.pushed = ()  # the folders that pushd left
         self.values = {}  # name -> list of possible texts, set in this command
         self.guesses = {}  # the same, for a text with an unknown part
         self.secrets = set()  # names that this command filled from a secret
@@ -435,29 +436,35 @@ def git_arguments(texts):
 def check_git(state, texts):
     args, folder = git_arguments(texts)
     sub = args[0] if args else ""
+    where = state.places.resolve(folder or ".", state.cwd)
     flags = "".join(a[1:] for a in args[1:] if re.match(r"^-[a-zA-Z]+$", a))
     if sub == "push":
-        check_push(state, args, folder)
+        check_push(state, args, where)
     elif sub in ("checkout", "switch") and "--" not in args:
         names = [a for a in args[1:] if not a.startswith("-")]
-        path = state.places.resolve(names[0], state.cwd) if names and sub == "checkout" else ""
-        new = {"-b", "-B", "--orphan"} & set(args)
+        path = state.places.resolve(names[0], where) if names and sub == "checkout" else ""
+        creates = "-b -B --orphan" if sub == "checkout" else "-c -C --create --force-create --orphan"
+        new = set(creates.split()) & set(args)
         # git checkout README.md restores a file and stays on the branch.
-        state.branch = names[0] if names and (new or len(names) == 1 and not os.path.lexists(path)) else None
+        moves = names and (new or len(names) == 1 and not os.path.lexists(path))
+        state.branches = {**state.branches, repo_root(where): names[0] if moves else None}
     elif sub == "clean" and ("f" in flags or "--force" in args) and re.search("[xX]", flags):
         if "n" in flags or "--dry-run" in args:
             return
-        if not state.places.is_temp(state.places.resolve(folder or ".", state.cwd)):
+        if not state.places.is_temp(where):
             raise Refuse("rm", "git clean -x also deletes spec/, tasks/, and local settings. Use: git clean -fd")
     elif args[:2] == ["worktree", "remove"] and ("f" in flags or "--force" in args):
-        path = state.places.resolve([a for a in args if not a.startswith("-")][-1], state.cwd)
-        if not state.places.is_temp(path) and git_output(path, "status", "--porcelain", "--untracked-files=no"):
+        path = state.places.resolve([a for a in args if not a.startswith("-")][-1], where)
+        changes = git_output(path, "status", "--porcelain", "--untracked-files=no")
+        if changes is None and not state.places.is_temp(path):
+            raise Refuse("rm", "git cannot show the state of this worktree. Use its full path, or leave --force out.")
+        if changes and not state.places.is_temp(path):
             raise Refuse("rm", "the worktree has changes that are not committed. Commit them, or ask the user.")
     elif args[:2] == ["stash", "clear"]:
         raise Refuse("rm", "this deletes the stashes of every worktree. Drop only your own stash.")
 
 
-def check_push(state, args, folder):
+def check_push(state, args, where):
     force = lease = delete = False
     refs, values = [], ("--repo", "-o", "--push-option", "--receive-pack", "--exec")
     if "--dry-run" in args or any(re.match(r"^-[dfnquv]*n[dfnquv]*$", a) for a in args[1:]):
@@ -483,7 +490,7 @@ def check_push(state, args, folder):
         )
     targets = {r.split(":")[-1].replace("refs/heads/", "") for r in refs if delete or lease or r.startswith(":")}
     if lease and (not refs or any(t in ("HEAD", "@") or "$" in t for t in targets)):
-        targets.add(state.branch or current_branch(state, folder))
+        targets.add(state.branches.get(repo_root(where)) or current_branch(where))
     if targets & PROTECTED_BRANCH or lease and "--all" in args:
         raise Refuse("push", "this changes the history of main or deletes it. Only the user does that.")
 
@@ -498,9 +505,9 @@ def git_output(folder, *arguments):
     return run.stdout.strip() if run.returncode == 0 else None
 
 
-def current_branch(state, folder):
+def current_branch(where):
     """The branch that is checked out. An unknown one counts as main."""
-    branch = git_output(state.places.resolve(folder or ".", state.cwd), "branch", "--show-current")
+    branch = git_output(where, "branch", "--show-current")
     return "main" if branch is None else branch
 
 
@@ -534,7 +541,7 @@ PATTERN_FIRST = {name: GREP_VALUES for name in GREPS} | {
 }
 # Only name characters, classes, and groups up to "=", or after "export ": no match reaches a value.
 NAMES_ONLY_GREP = re.compile(
-    r"^\^(export )?[\w()|\[\]+*?\\-]+=$|^\^export [\w\[\]+*-]+$|^\[[\w-]+\]\\?[*+]=$|^\^\[\^=\]\\?[*+]=?$"
+    r"^\^(\(export \)[?*]|export )?(\w|-|\\w|\\?[()|+*?]|\[[\w-]+\])+=$|^\^export [\w\[\]+*-]+$|^\^\[\^=\]\\?[*+]=?$"
 )
 NAMES_ONLY_SED = re.compile(r"^s/=\.\*/[^&\\/]*/(g?|p)$")
 NAMES_ONLY_AWK = re.compile(r"^-F ?= (/\^[\w\[\]+*-]*/ ?)?\{ ?print \$1 ?\}( |$)")
@@ -594,12 +601,17 @@ def path_forms(text):
         yield text.lstrip("@")
 
 
+def flags_of(name, texts):
+    """The one-letter options. The text after a letter with a value, as in -ePATTERN, does not count."""
+    valued = "efmABC" + ("gtTrMjE" if name == "rg" else "dD")
+    return "".join(re.sub(f"([{valued}]).*", r"\1", t[1:]) for t in texts[1:] if re.match(r"^-[a-zA-Z]", t))
+
+
 def count_only(name, texts):
     """True for a reader that shows a count or a yes or no, never a line."""
     if name not in GREPS:
         return name == "wc"
-    flags = "".join(t[1:] for t in texts[1:] if re.match(r"^-[a-zA-Z]+$", t))
-    return bool(set(flags) & set("qc"))
+    return bool(set(flags_of(name, texts)) & set("qc"))
 
 
 def names_only(name, texts):
@@ -609,7 +621,8 @@ def names_only(name, texts):
     line = " ".join(texts[1:])
     if name in GREPS:
         one = not re.search(r"(^| )(-[a-zA-Z]*[efvABC]|--(regexp|file|invert|\w*-?context))", line)
-        return "o" in options and one and bool(NAMES_ONLY_GREP.match(rest[0]))
+        outside = re.sub(r"\\?\([^()]*\)", "", rest[0])  # a | outside a group starts a pattern without ^
+        return "o" in options and one and "|" not in outside and bool(NAMES_ONLY_GREP.match(rest[0]))
     if name == "sed":
         m = NAMES_ONLY_SED.match(rest[0])
         return bool(m) and set(options) <= set("-En") and ("n" in options) == (m[1] == "p")
@@ -620,6 +633,15 @@ def names_only(name, texts):
     if name in ("awk", "gawk"):
         return bool(NAMES_ONLY_AWK.match(line))
     return False
+
+
+def one_line_values(path):
+    """True when each line is NAME=value, a comment, or empty. cut, sed, and awk print any other line in full."""
+    try:
+        with open(path, errors="replace") as f:
+            return all(re.match(r"\s*(#|$|(export\s+)?[A-Za-z_][\w.]*=)", line) for line in f)
+    except OSError:
+        return True
 
 
 def shows_metadata(name, texts):
@@ -636,8 +658,11 @@ def shows_metadata(name, texts):
         if re.search(r" (-f|--from-file|--rawfile|--slurpfile)\b", " ".join(texts)):
             return False
         return rest[:1] in (["keys"], ["keys[]"], ["length"])
-    if name in GREPS and any(re.match(r"^-[a-zA-Z]*[lL]|^--files-with", t) for t in texts[1:]):
-        return not any(re.match(r"^-[a-zA-Z]*f|^--file\b", t) for t in texts[1:])
+    if name in GREPS:
+        flags = flags_of(name, texts)
+        names = "l" in flags or "L" in flags and name != "rg" or any(t.startswith("--files-with") for t in texts)
+        if names and "f" not in flags and not any(re.match(r"^--file\b", t) for t in texts):
+            return True
     return name in METADATA or count_only(name, texts)
 
 
@@ -657,7 +682,7 @@ def refuse_file(text):
     raise Refuse(
         "protected-path",
         f"this command reads or changes a protected secrets file (matched: {text.rstrip('/').split('/')[-1]}). "
-        "Safe ways: ls -l or wc for size and date; cut -d= -f1 FILE for the names in an .env file; "
+        "Safe ways: ls -l or wc for size and date; grep -oE '^[A-Za-z_][A-Za-z0-9_]*=' FILE for the names in an .env file; "
         "direnv exec . COMMAND to use a value. Else ask the user.",
     )
 
@@ -672,7 +697,8 @@ def check_files(state, texts, name, words, redirects, piped_paths=()):
     for text in [*piped_paths, *(t for w in candidates for t in state.files(w))]:
         for form in path_forms(text):
             kind = state.places.secret(form, state.cwd)
-            if kind and not (kind == "env" and names_only(name, texts)):
+            names = kind == "env" and names_only(name, texts)
+            if kind and not (names and (name in GREPS or one_line_values(state.places.resolve(form, state.cwd)))):
                 refuse_file(form)
         if whole_folders and state.places.holds_secrets(text, state.cwd):
             refuse_file(text)
@@ -798,7 +824,8 @@ def check_dump(state, later):
         name = os.path.basename(texts[0])
         if name == "tee":
             break
-        if names_only(name, texts) or count_only(name, texts):
+        lines = any("\n" in v and SECRET_NAME.search(k) for k, v in state.env.items())  # cut prints them in full
+        if names_only(name, texts) and (name in GREPS or not lines) or count_only(name, texts):
             return
         options = [t for t in texts[1:] if t.startswith("-")]
         rest = [t for t in texts[1:] if not t.startswith("-")]
@@ -865,18 +892,18 @@ def check_all(state, commands, captured=False, after=()):
         first = i
         while first and commands[first - 1].piped:
             first -= 1
-        kept = state.cwd, state.branch
+        kept = state.cwd, state.branches
         check_one(state, command, commands[first:i], later, captured)
         if command.piped or first < i:  # each part of a pipe is a subshell
-            state.cwd, state.branch = kept
+            state.cwd, state.branches = kept
 
 
 def in_subshell(state, commands, captured, after=()):
     """A subshell can change the folder, the branch, and the variables for itself only."""
-    kept = state.cwd, state.branch, state.values, state.guesses, state.secrets
+    kept = state.cwd, state.pushed, state.branches, state.values, state.guesses, state.secrets
     state.values, state.guesses, state.secrets = dict(state.values), dict(state.guesses), set(state.secrets)
     check_all(state, commands, captured, after)
-    state.cwd, state.branch, state.values, state.guesses, state.secrets = kept
+    state.cwd, state.pushed, state.branches, state.values, state.guesses, state.secrets = kept
 
 
 def check_one(state, command, before, later, captured):
@@ -956,12 +983,20 @@ def check_simple(state, words, command, before, later, captured, piped_paths=())
     elif name == "git":
         check_git(state, texts)
     elif name in ("cd", "pushd"):
+        state.pushed += (state.cwd,) if name == "pushd" else ()
         change_folder(state, texts)
+    elif name == "popd":
+        *left, state.cwd = state.pushed or (None,)
+        state.pushed = tuple(left)
+    elif name in (*DECLARES, "local"):
+        for word in words[1:]:
+            if shell_parse.ASSIGN.match(word.head()):
+                assign(state, word)
     elif name == "read" and before:
         state.values[texts[-1]] = piped_names(state, command, before) or [f"${texts[-1]}"]
     elif name == "tmux":
         for text in (t for t in texts[2:] if " " in t):
-            nested(state, text, captured)
+            nested(state, text, captured, prose=True)
     elif name == "bws" and "run" in texts and "--" in texts:
         nested(state, " ".join(texts[texts.index("--") + 1 :]), False)
     check_script(state, texts, name, command, before, captured)
@@ -1019,12 +1054,15 @@ def check_script(state, texts, name, command, before, captured):
     return None
 
 
-def nested(state, text, captured):
+def nested(state, text, captured, prose=False):
     """Check a command that is an argument of another one."""
     try:
         commands = shell_parse.parse(text)
-    except shell_parse.ParseError:
-        return  # the inner shell rejects the text too
+    except shell_parse.ParseError as e:
+        if prose:  # tmux can type a sentence
+            return
+        # A shell runs the complete lines before the one that it rejects.
+        raise Refuse("parse", f"the guard cannot read the inner command ({e}). Check the quotes, or split it.")
     in_subshell(state, commands, captured)
 
 

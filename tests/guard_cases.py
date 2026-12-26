@@ -701,6 +701,28 @@ COMMANDS = [
     ("allow", "a token into a secret store", "gh auth token | gh secret set MY_TOKEN"),
     ("allow", "a new list after a list in the background", "sleep 1 & cd src && rm -rf old"),
     ("allow", "the functions of the shell", "declare -f"),
+    # Pull request review
+    ("push", "a checkout in another repo", "git -C ~/work/other checkout feat && git push --force-with-lease"),
+    ("push", "a checkout before cd to this repo", "git checkout feat && cd ~/work/repo && git push --force-with-lease", "~/work/other"),
+    ("allow", "a new branch from main with git switch", "git switch -c feat origin/main && git push --force-with-lease"),
+    ("rm", "a dirty worktree, seen from the folder of -C", "git -C ~/work/repo worktree remove --force ../dirty", "~/work/repo/src/old"),
+    ("rm", "a worktree that git cannot find", "git worktree remove --force no-such-folder"),
+    ("protected-path", "a name pattern that can pass the first equal sign", "grep -oE '^\\S+=' .env"),
+    ("protected-path", "a second pattern without a start", "grep -oE '^KEY|[A-Za-z0-9]+=' .env"),
+    ("protected-path", "a name pattern without a start", "grep -o '[A-Z_]*=' .env"),
+    ("allow", "the names of two kinds", "grep -oE '^(export )?[A-Za-z_][A-Za-z0-9_]*=' .env"),
+    ("protected-path", "an attached pattern with an L", "grep -eURL .env"),
+    ("protected-path", "an attached pattern with a c", "grep -esecret .env"),
+    ("allow", "a count with a pattern behind it", "grep -ce KEY .env"),
+    ("protected-path", "rg -L follows links and prints", "rg -L API_KEY .env"),
+    ("rm", "a folder set with export", 'export R=~/work/repo; rm -rf "$R"'),
+    ("env-dump", "a token set with export", 'export T=$(gh auth token); echo "$T"'),
+    ("rm", "back to the first folder with popd", "pushd src && make; popd; rm -rf spec"),
+    ("allow", "popd keeps the branch known", "git checkout feat; pushd src; popd; git push --force-with-lease"),
+    ("parse", "inner text with a fault in its last line", "bash -c $'rm -rf spec\n)'"),
+    ("allow", "a sentence sent to tmux", "tmux send-keys -t 0 \"it's done now\" Enter"),
+    ("protected-path", "names of a file with a key on several lines", "cut -d= -f1 many-lines/.env"),
+    ("allow", "names of a normal file", "cut -d= -f1 .env"),
     ("allow", "many slashes take no time", "rm -rf src/old" + "/" * 60 + "x"),
 ]
 
@@ -720,7 +742,7 @@ EACH = [
     ("allow", "grep {} KEY .env", "-q -c -l -L -rl"),
     ("protected-path", "git log {} -- .env", "-p -u -c --cc --patch -L1,2:.env"),
     ("protected-path", "find . -name .env {}", "-exec§cat -ok§cat -delete -fprint§.env"),
-    ("env-dump", 'echo "${}"', """A_TOKEN A_SECRET API_KEY APIKEY AWS_ACCESS_KEY_ID PRIVATE_KEY A_PASSWORD PASSWD
+    ("env-dump", 'echo "${}"', """GPG_PASSPHRASE DOCKER_AUTH_CONFIG ENCRYPTION_KEY SIGNING_KEY A_TOKEN A_SECRET API_KEY APIKEY AWS_ACCESS_KEY_ID PRIVATE_KEY A_PASSWORD PASSWD
         DATABASE_URL CONNECTION_STRING"""),
     ("env-dump", '{} <<<"$A_TOKEN"', "cat tee head tail less more grep sed awk cut tr od xxd base64"),
     ("env-dump", "{} A_TOKEN", "printenv declare§-p typeset§-p"),
@@ -776,7 +798,7 @@ def build_world(root):
     home = os.path.join(root, "home")
     for folder in (
         "Documents", ".ssh", ".claude/projects", ".codex", "work/repo/.git", "work/repo/src/old", "work/repo/spec",
-        "work/repo/tasks", "work/repo/tmp/try/clone/.git", "work/repo/tmp/worktrees/a", "work/group/one/.git", "work/repo/site/exports", "work/repo/my keys", "work/other", "work/wt", "../temp/clone/.git",
+        "work/repo/tasks", "work/repo/tmp/try/clone/.git", "work/repo/tmp/worktrees/a", "work/group/one/.git", "work/repo/site/exports", "work/repo/my keys", "work/repo/many-lines", "work/other", "work/wt", "../temp/clone/.git",
     ):  # fmt: skip
         os.makedirs(os.path.join(home, folder))
     for name in (
@@ -785,10 +807,13 @@ def build_world(root):
         "work/wt/.git",
         "work/repo/.env",
         "work/repo/my keys/.env",
+        "work/repo/many-lines/.env",
         ".codex/auth.json",
     ):
         with open(os.path.join(home, name), "w") as f:
             f.write("MADE_UP=value\n")
+    with open(os.path.join(home, "work/repo/many-lines/.env"), "a") as f:
+        f.write('KEY="-----BEGIN KEY-----\nTWFkZSB1cA==\n"\n')
     with open(os.path.join(home, "work/repo/.git/HEAD"), "w") as f:
         f.write("ref: refs/heads/main\n")
     for folder in ("objects", "refs"):
