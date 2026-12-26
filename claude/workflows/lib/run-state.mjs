@@ -186,18 +186,19 @@ const corrections = (f) => f.commits.filter((c) => /^(fixup|squash|amend)! /.tes
 // Kinds: script (one exact command), claude (module-review stage), agent (a prompt of module-run.js), gate (human).
 // done(f, st): the fact that proves the step. skip(f, st): the step has nothing to do. headBound: a gate
 // command whose PASS holds only for the tree it ran on (the stale rule of next). repair: a FAIL gets a repair stage.
-// gated: a push or the merge; it sends only the tree of the last gate command that passed, and no unfolded correction
+// gated: a push or the merge. <head> in its command is the commit that next checked (view), so a commit that another
+// writer adds meanwhile does not leave with it. It sends only the tree of the last gate command that passed, and no unfolded correction
 // (the gated rules of next).
 // perCommit: a gate that tests each commit; its PASS holds only for the commits it saw, so a new HEAD reruns it.
 // live: a check of the preview; it is no suite run, so it proves no tree for a push. retry: how often a step that
 // failed runs again with no repair. adopt: a step whose fact holds already (the session did it by hand) does not run.
 export function steps(a) {
   const P = paths(a), B = a.branch, F = flags(a), c = a.cfg, W = [a.project, ...a.parts].filter(Boolean).map((x) => ' ' + x).join('')
-  // Fills the placeholders. A command with <part> runs once for each part, in the order of --parts; the braces put the
-  // whole chain under one redirect.
+  // Fills the placeholders. A command with <part> runs once for each part, in the order of --parts. Each one is a group
+  // of its own, so an || in the command ends there; the braces put the whole chain under one redirect.
   const fill = (cmd, out = '') => {
     const one = (p) => cmd.replace(PLACE, (_, k) => ({ project: a.project, part: p, parts: a.parts.join(' '), name: a.tickets[0].toLowerCase(), out }[k]))
-    return '{ ' + (cmd.includes('<part>') ? a.parts : ['']).map(one).join(' && ') + '; }'
+    return '{ ' + (cmd.includes('<part>') ? a.parts : ['']).map((p) => '( ' + one(p) + ' )').join(' && ') + '; }'
   }
   const gate = (n, head) => `bash ${LIB}/gate.sh ${head ? '--head ' : ''}${a.base} ${P.logs}/${n}${W} > ${P.out(n)} 2>&1`
   const atHead = (n) => (f) => gatePass(f.files[P.out(n)], { head: f.head })
@@ -220,7 +221,7 @@ export function steps(a) {
       { n: n + 1, id: `cr${r}-decide`, kind: 'claude', stage: 'decide', inputs: [P.findings(r)], verdicts: P.verdicts(r), review: P.crReview(r), skip: or(none), done: (f) => decided([f.files[P.findings(r)]], f.files[P.verdicts(r)]) },
       { n: n + 1, id: `cr${r}-fix`, kind: 'claude', stage: 'fix', inputs: [P.findings(r)], verdicts: P.verdicts(r), ids: (f) => toFix(f.files[P.verdicts(r)]), review: P.crReview(r), skip: (f, st) => or(none)(f, st) || quiet(f) },
       { n: n + 1, id: `cr${r}-gate`, kind: 'script', cmd: gate(`cr${r}-gate`, true), log: P.out(`cr${r}-gate`), repair: true, headBound: true, skip: or((f) => f.head === f.upstream), done: atHead(`cr${r}-gate`) },
-      { n: n + 1, id: `cr${r}-push`, kind: 'script', cmd: `git push origin ${B}`, gated: true, skip: or((f) => f.head === f.upstream), done: (f) => f.upstream === f.head },
+      { n: n + 1, id: `cr${r}-push`, kind: 'script', cmd: `git push origin <head>:refs/heads/${B}`, gated: true, skip: or((f) => f.head === f.upstream), done: (f) => f.upstream === f.head },
       { n: n + 1, id: `cr${r}-reply`, kind: 'agent', stage: 'pm', task: 'reply', round: r, inputs: [P.findings(r)], verdicts: P.verdicts(r), review: P.crReview(r), skip: or(none), done: (f) => !!f.unreplied && !(listOf(f.files[P.findings(r)], 'findings') ?? []).some((x) => f.unreplied.includes(x.comment_id)) },
     ]
   }
@@ -244,13 +245,15 @@ export function steps(a) {
     ...(c.preview ? [{ n: 9, id: 'e2e', kind: 'script', cmd: `${fill(c.preview, P.logs + '/e2e')} > ${P.out('e2e')} 2>&1`, log: P.out('e2e'), headBound: true, live: true, done: atHead('e2e') }] : []),
     { n: 10, id: 'pr-body', kind: 'agent', stage: 'pm', task: 'pr', done: has(P.prTitle, P.prBody) },
     // A plain push only: module-run never rewrites a pushed branch. The PR opens ready, so CodeRabbit starts.
-    { n: 11, id: 'pr', kind: 'script', gated: true, cmd: `git push -u origin ${B} && { gh pr view ${B} --json number > /dev/null 2>&1 || gh pr create --base main --head ${B} --title "$(head -1 ${P.prTitle})" --body-file ${P.prBody}; }`, done: (f) => f.pr?.state === 'OPEN' && f.upstream === f.head },
+    { n: 11, id: 'pr', kind: 'script', gated: true, cmd: `git push origin <head>:refs/heads/${B} && { gh pr view ${B} --json number > /dev/null 2>&1 || gh pr create --base main --head ${B} --title "$(head -1 ${P.prTitle})" --body-file ${P.prBody}; }`, done: (f) => f.pr?.state === 'OPEN' && f.upstream === f.head },
     ...round(1, 12),
     ...round(2, 14),
     { n: 16, id: 'merge', kind: 'gate', satisfied: () => a.approve.includes('merge') },
     // The post-merge test is gate.sh on main: clean_env keeps the tokens of .envrc away from the tests. ci: GitHub merges a
     // private repo of a free plan with red checks, so the step itself refuses unless each check of the PR passed.
-    { n: 17, id: 'land', kind: 'script', gated: true, cmd: `{ ${c.ci ? `gh pr checks ${B} && ` : ''}gh pr merge ${B} --${c.merge} --match-head-commit "$(git rev-parse refs/heads/${B})" --delete-branch && git switch main && git pull --ff-only && bash ${LIB}/gate.sh --head ${a.base} ${P.logs}/land-gate${W}; } > ${P.out('land')} 2>&1`, log: P.out('land'), done: (f) => f.pr?.state === 'MERGED' },
+    // The merge cannot be undone, and it deletes the branch. When a later part of the step fails, the next run sees the
+    // merged PR and does only the rest.
+    { n: 17, id: 'land', kind: 'script', gated: true, cmd: `{ { [ "$(gh pr view ${B} --json state --jq .state)" = MERGED ] || { ${c.ci ? `gh pr checks ${B} && ` : ''}gh pr merge ${B} --${c.merge} --match-head-commit <head> --delete-branch; }; } && git switch main && git pull --ff-only && bash ${LIB}/gate.sh --head ${a.base} ${P.logs}/land-gate${W}; } > ${P.out('land')} 2>&1`, log: P.out('land'), done: (f) => f.pr?.state === 'MERGED' },
     ...(a.prod && c.release ? [
       ...(c.release.before ? [{ n: 18, id: 'rollback', kind: 'script', cmd: `${fill(c.release.before)} > ${P.out('rollback')} 2>&1`, log: P.out('rollback'), done: has(P.out('rollback')) }] : []),
       // Production gets only a clean main that holds the merge of this PR, whatever the checkout is at resume.
@@ -284,8 +287,10 @@ export function next(st, f, a) {
     if (s.kind === 'gate') return s.satisfied(f, st) ? { status: 'auto', step: s, evidence: 'gate open' } : { status: 'waiting', step: s }
     // Gated: a commit after the last gate reruns that gate before a push; before the merge it stops the run, since the
     // approval and the reviews were for the gated tree.
-    if (s.gated && corrections(f).length) return { status: 'failed', step: s, evidence: 'a correction is not folded: ' + corrections(f)[0].subject }
-    const g = s.gated && lastGate(st, a)
+    const merged = s.id === 'land' && f.pr?.state === 'MERGED'
+    if (s.gated && !merged && !f.head) return { status: 'failed', step: s, evidence: 'the branch ' + a.branch + ' does not exist' }
+    if (s.gated && !merged && corrections(f).length) return { status: 'failed', step: s, evidence: 'a correction is not folded: ' + corrections(f)[0].subject }
+    const g = s.gated && !merged && lastGate(st, a)
     // A per-commit gate also counts as moved when HEAD moved: commits that restore the tree were never gated.
     const moved = g && ((f.tree && st.steps[g.id].tree && st.steps[g.id].tree !== f.tree) || (g.perCommit && st.steps[g.id].head !== f.head))
     if (moved) {
@@ -329,6 +334,9 @@ export function mark(st, id, f, a, res) {
     ...(res.model ? { model: res.model, effort: res.effort } : {}), ...(res.tokens !== undefined ? { tokens: res.tokens } : {}),
     ...(id === 'pr' && f.pr ? { pr: f.pr.number } : {}),
   }
+  // The gate ran again on another tree, so the preview of the old one proves nothing. The rounds after the PR change the
+  // tree too, but they make no new preview.
+  if (ok && s.perCommit) for (const x of steps(a)) if (x.live && st.steps[x.id] && st.steps[x.id].tree !== f.tree) delete st.steps[x.id]
   return { state: st, changed: true }
 }
 
@@ -349,8 +357,9 @@ export function view(s, action, a, f) {
   const stage = action === 'repair' ? 'repair' : s.kind === 'script' ? 'script' : s.stage
   const v = { n: s.n, id: s.id, kind: action === 'repair' ? 'claude' : s.kind, action, stage, ...STAGE_MODELS[stage] }
   if (s.kind === 'script' && action !== 'repair') {
-    if (s.cmd.includes("'")) throw new Error('step ' + s.id + ': a command must hold no single quote (it runs inside bash -c \'...\')')
-    return { ...v, cmd: s.cmd, run: `cd ${a.main} && ( ${CLEAN} bash -c '${s.cmd}' ); ${CORE} mark ${flags(a)} --step ${s.id} --rc $?` }
+    const cmd = f?.head ? s.cmd.replaceAll('<head>', f.head) : s.cmd
+    if (cmd.includes("'")) throw new Error('step ' + s.id + ': a command must hold no single quote (it runs inside bash -c \'...\')')
+    return { ...v, cmd, run: `cd ${a.main} && ( ${CLEAN} bash -c '${cmd}' ); ${CORE} mark ${flags(a)} --step ${s.id} --rc $?` }
   }
   if (s.kind === 'gate') return v
   const P = paths(a), abs = (p) => a.main + '/' + p
@@ -541,6 +550,11 @@ function cli(argv, held = {}) {
   const res = cmd === 'seed'
     ? { rc: 0, at: now(), evidence: opts.evidence, seeded: true, skipped: opts.skip }
     : { rc: opts.rc, at: now(), evidence: opts.evidence, repair: opts.repair, ...STAGE_MODELS[stage], tokens: opts.tokens }
+  // An agent copies the mark command. A wrong step name must not record a step that did not run.
+  if (cmd === 'mark' && !opts.repair) {
+    const all = steps(a), early = all.slice(0, all.findIndex((x) => x.id === opts.step)).find((x) => st.steps[x.id]?.status !== 'done')
+    if (early) throw new UsageError(opts.step + ' cannot be recorded before ' + early.id)
+  }
   const { changed } = mark(st, opts.step, f, a, res)
   if (changed) {
     save()

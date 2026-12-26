@@ -176,7 +176,9 @@ const history = []
 // After a step and its mark the state counter must rise; else the mark did not record, and the run stops.
 const after = (s, seq) => (!r ? { status: 'failed', step: s.id, evidence: NOCHECK, history }
   : r.seq > seq ? null : { status: 'failed', step: s.id, evidence: 'the mark of ' + s.id + ' did not record (seq ' + seq + ')', history })
-for (let i = 0; i < 40; i++) {
+// The core limits the tries of each step. This stop is only for an error in the core: a run with every repair and every
+// wait takes fewer than 60 steps.
+for (let i = 0; i < 100; i++) {
   const n = r.next ?? r
   if (r.marked) history.push(r.marked.id + ':' + r.marked.status)
   if (n.status !== 'run') return { status: n.status, step: n.step?.id, evidence: n.evidence, history }
@@ -214,4 +216,4 @@ for (let i = 0; i < 40; i++) {
   const stop = after(s, seq)
   if (stop) return stop
 }
-return { status: 'failed', evidence: '40 iterations without a stop', history }
+return { status: 'failed', evidence: '100 steps without a stop', history }

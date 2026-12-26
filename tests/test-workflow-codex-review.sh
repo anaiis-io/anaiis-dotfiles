@@ -64,7 +64,7 @@ export PATH="$tmp/bin:$PATH"
 fx="$tmp/fx"
 git init -q -b main "$fx"
 mkdir -p "$fx/.claude" "$fx/notes"
-echo '{"test": "true", "private": ["notes", "old.d/raw"]}' >"$fx/.claude/factory.json"
+echo '{"test": "true", "private": ["notes", "old.d/raw", "notes", ".envrc.local", "exports"]}' >"$fx/.claude/factory.json"
 printf 'one\n' >"$fx/a.txt"
 printf 'secret\n' >"$fx/.mcp.json"
 git -C "$fx" add .
@@ -194,6 +194,12 @@ echo x >"$fx/notes/x.txt"
 git -C "$fx" add notes
 git -C "$fx" -c user.name=t -c user.email=t@example.com commit -q -m notes
 expect_run "a diff that touches a private path is refused" 2 "touches the private path notes" bash "$LIB/codex-review.sh" "$tmp/u" "$tmp/brief.md" code
+git -C "$fx" reset -q --hard HEAD~1
+mkdir -p "$fx/exports"
+echo x >"$fx/exports/x.csv"
+git -C "$fx" add -f exports
+git -C "$fx" -c user.name=t -c user.email=t@example.com commit -q -m exports
+expect_run "a diff that touches exports is refused in every repo" 2 "protected file" bash "$LIB/codex-review.sh" "$tmp/u" "$tmp/brief.md" code
 assert "a usage error runs no codex, not even for a valid lens before it" test -z "$(find "$tmp/rec" -name "*.args")"
 
 # The profile reads the git dir: once in the main checkout (TOML rejects a key twice), and in a linked worktree

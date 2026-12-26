@@ -59,17 +59,19 @@ main() {
 	# Outside the repo, because the rebase changes the files of the checkout.
 	tmp="$(mktemp -d)" || return 1
 	trap 'rm -rf "$tmp"' EXIT
-	# The message of a squash: git puts the added body after the footer, so the footer moves back to the end.
+	# The message of a squash: git puts the added body after the footer, so the footer lines move back to the end, each
+	# one once.
 	cat >"$tmp/editor" <<'EDITOR'
 #!/usr/bin/env bash
-refs="$(grep '^Refs: ' "$1" | sort -u)"
+footer='^(Refs|Closes|[A-Z][a-z]+(-[a-z]+)*-by): '
+lines="$(grep -E "$footer" "$1" | awk '!seen[$0]++')"
 {
-	grep -v '^Refs: ' "$1"
-	[ -z "$refs" ] || printf '\n%s\n' "$refs"
+	grep -vE "$footer" "$1"
+	[ -z "$lines" ] || printf '\n%s\n' "$lines"
 } >"$1.new" && mv "$1.new" "$1"
 EDITOR
 	chmod +x "$tmp/editor"
-	if ! out="$(GIT_SEQUENCE_EDITOR=: GIT_EDITOR="$tmp/editor" git -c core.commentChar='#' -c rebase.autoStash=false -c commit.verbose=false \
+	if ! out="$(GIT_SEQUENCE_EDITOR=: GIT_EDITOR="$tmp/editor" git -c core.commentChar='#' -c rebase.autoStash=false -c commit.verbose=false -c commit.cleanup=strip \
 		rebase -i --autosquash --no-update-refs "$base" 2>&1)"; then
 		echo "fold: FAIL ${branch}: git could not fold this commit:"
 		git log -1 --format='  %h %s' REBASE_HEAD 2>/dev/null

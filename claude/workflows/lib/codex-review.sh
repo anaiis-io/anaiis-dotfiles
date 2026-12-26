@@ -90,7 +90,7 @@ if ! names="$(
 	echo "codex-review: git diff $base...HEAD failed" >&2
 	exit 2
 fi
-if protected="$(grep -E '(^|/)(\.envrc\.local|\.dev\.vars[^/]*|\.neon|\.mcp\.json)$' <<<"$names")"; then
+if protected="$(grep -E '(^exports|(^|/)(\.envrc\.local|\.dev\.vars[^/]*|\.neon|\.mcp\.json))(/|$)' <<<"$names")"; then
 	echo "codex-review: the diff touches a protected file; no lens runs: $(tr "\n" " " <<<"$protected")" >&2
 	exit 2
 fi

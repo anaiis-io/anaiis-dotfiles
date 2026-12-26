@@ -50,13 +50,14 @@ codex_run() {
 	local private='' p
 	while IFS= read -r p; do
 		case "$p" in
-			"" | exports) continue ;;
+			"") continue ;;
 			*[!A-Za-z0-9._/-]*)
 				echo "codex-exec: bad private path $p" | tee "$3" >&2
 				return 1
 				;;
 		esac
-		private="$private,\"$p\"=\"deny\""
+		# TOML rejects a key twice.
+		[[ "$CODEX_PROFILE$private" == *"\"$p\"="* ]] || private="$private,\"$p\"=\"deny\""
 	done <<<"${CODEX_PRIVATE:-}"
 	profile="${CODEX_PROFILE%"}$tail"}$private},\"$gitdir\"={\".\"=\"read\"}"
 	# In the main checkout both are one folder, and TOML rejects a key twice.

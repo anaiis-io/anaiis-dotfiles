@@ -165,7 +165,7 @@ test('gated rule: a push or the merge sends only the tree of the last gate that 
   skipped.steps['cr2-gate'] = { ...skipped.steps['cr2-gate'], tree: 't9', skipped: true }
   const outside = next(skipped, F({ tree: 't9' }), A({ approve: ['merge'] }))
   assert.deepEqual([outside.status, outside.step.id], ['failed', 'land'], 'planted: a skipped gate counted as a pass')
-  assert.match(steps(a).find((s) => s.id === 'land').cmd, /gh pr merge claude-fix\/abc-49-x --merge --match-head-commit "\$\(git rev-parse refs\/heads\/claude-fix\/abc-49-x\)" /, 'the merge is bound to the local head')
+  assert.match(steps(a).find((s) => s.id === 'land').cmd, /gh pr merge claude-fix\/abc-49-x --merge --match-head-commit <head> /, 'the merge is bound to the head that next checked')
   // The post-merge test runs through gate.sh (clean_env), never make under direnv exec.
   const landCmd = steps(a).find((s) => s.id === 'land').cmd
   assert.match(landCmd, / git pull --ff-only && bash ~\/\.claude\/workflows\/lib\/gate\.sh --head a351d2a tasks\/\S+\/land-gate acme web api; \}/, 'the post-merge test is the clean-env gate on main')
@@ -633,15 +633,15 @@ test('settings: a repo with only a test command gets a run with no preview and n
   assert.deepEqual(steps(a).map((s) => s.id), ORDER.filter((x) => !['e2e', 'rollback', 'deploy', 'prod-e2e'].includes(x)))
   const cmd = (id, x = a) => steps(x).find((s) => s.id === id).cmd
   assert.match(cmd('final'), /gate\.sh a351d2a tasks\/\S+\/final > /, 'no name after the log folder')
-  assert.match(cmd('land'), /^\{ gh pr checks claude-fix\/abc-49-x && gh pr merge claude-fix\/abc-49-x --squash --match-head-commit /, 'planted: a merge with red checks')
+  assert.match(cmd('land'), /\|\| \{ gh pr checks claude-fix\/abc-49-x && gh pr merge claude-fix\/abc-49-x --squash --match-head-commit /, 'planted: a merge with red checks')
   assert.doesNotMatch(cmd('land', A()), /gh pr checks|--squash/)
   assert.doesNotMatch(flags(a), /--project|--parts/)
   assert.equal(parseArgs(flags(a).split(' ')).a.parts.length, 0)
 })
 
 test('settings: a command with <part> runs once for each part in order, and a failure stops the chain', () => {
-  assert.match(steps(A()).find((s) => s.id === 'deploy').cmd, /then \{ direnv exec \. make deploy SITE=acme WORKER=web && direnv exec \. make deploy SITE=acme WORKER=api; \}; else/)
-  assert.match(steps(A()).find((s) => s.id === 'e2e').cmd, /^\{ bash scripts\/e2e\.sh dev acme abc-49 tasks\/\S+\/e2e web api; \} > /)
+  assert.match(steps(A()).find((s) => s.id === 'deploy').cmd, /then \{ \( direnv exec \. make deploy SITE=acme WORKER=web \) && \( direnv exec \. make deploy SITE=acme WORKER=api \); \}; else/)
+  assert.match(steps(A()).find((s) => s.id === 'e2e').cmd, /^\{ \( bash scripts\/e2e\.sh dev acme abc-49 tasks\/\S+\/e2e web api \); \} > /)
 })
 
 test('CLI: the settings come from the base commit, and the names must fit them', (t) => {
@@ -666,4 +666,56 @@ test('CLI: the core also runs through the link of ~/.claude/workflows, and names
   assert.equal(r.status, 0, r.stderr)
   assert.equal(JSON.parse(r.stdout).remaining.find((s) => s.id === 'build').script, REVIEW, 'planted: a link that ends the core in silence')
   assert.ok(existsSync(REVIEW))
+})
+
+test('a failure of one part stops the chain, also when the command holds an ||', () => {
+  const run = (deploy) => {
+    const cmd = steps(A({ cfg: load({ test: 'x', preview: deploy }) })).find((s) => s.id === 'e2e').cmd.replace(/ > tasks.*$/, '')
+    const r = spawnSync('bash', ['-c', cmd], { encoding: 'utf8' })
+    return [r.status, r.stdout.trim().split('\n').join(' ')]
+  }
+  assert.deepEqual(run('echo d-<part> && false || { echo r-<part>; false; }'), [1, 'd-web r-web'], 'planted: the second part runs its recovery alone')
+  assert.deepEqual(run('false || echo r-<part>'), [0, 'r-web r-api'])
+})
+
+test('a push and the merge name the commit that next checked, not the branch', () => {
+  const a = A({ approve: ['merge'] }), f = F({ upstream: 'e'.repeat(40) })
+  for (const id of ['pr', 'cr1-push', 'land']) {
+    const cmd = view(next(upTo(a, id), f, a).step, 'run', a, f).cmd
+    assert.ok(cmd.includes(f.head) && !cmd.includes('<head>'), id + ': ' + cmd)
+    assert.doesNotMatch(cmd, /git push (-u )?origin claude|git rev-parse/, 'planted: ' + id + ' sends what the branch holds later')
+  }
+})
+
+test('after the merge, a failed step goes on without the deleted branch, and it does not merge again', (t) => {
+  const a = A({ approve: ['merge'] }), gone = { head: null, tree: null, upstream: null }
+  assert.deepEqual([next(upTo(a, 'land'), F({ ...gone, pr: { state: 'MERGED' } }), a).status, next(upTo(a, 'land'), F(gone), a).status], ['run', 'failed'], 'planted: a merged PR that no run can finish')
+  const dir = scratch(t, 'run-state-land-'), rec = join(dir, 'rec')
+  writeFileSync(join(dir, 'gh'), '#!/bin/sh\necho "$2" >> "$REC"\n[ "$2" = view ] && echo "$STATE"\nexit 0\n', { mode: 0o755 })
+  writeFileSync(join(dir, 'git'), '#!/bin/sh\necho "git $1" >> "$REC"\nexit 1\n', { mode: 0o755 })
+  const cmd = steps(a).find((s) => s.id === 'land').cmd.replace('<head>', 'abc').replace(/ > tasks.*$/, '')
+  const calls = (STATE) => { writeFileSync(rec, ''); spawnSync('bash', ['-c', cmd], { env: { PATH: dir + ':' + process.env.PATH, REC: rec, STATE } }); return readFileSync(rec, 'utf8').trim().split('\n') }
+  assert.deepEqual(calls('OPEN'), ['view', 'merge', 'git switch'])
+  assert.deepEqual(calls('MERGED'), ['view', 'git switch'])
+})
+
+test('the gate on a new tree drops the preview of the old one', () => {
+  const a = A(), st = upTo(a, 'pr'), c = [{ sha: 'd'.repeat(40), subject: 'feat(a): a' }]
+  const f = F({ tree: 't2', head: c[0].sha, commits: c, files: { [paths(a).out('final')]: 'ddddddd web=0 secs=1\nPASS' } })
+  assert.equal(next(st, f, a).step.id, 'final')
+  mark(st, 'final', f, a, { rc: 0, at: 'x' })
+  assert.equal(next(st, f, a).step.id, 'e2e', 'planted: a preview of the old tree counts for the new one')
+  const same = upTo(a, 'pr')
+  mark(same, 'final', { ...f, tree: 't1' }, a, { rc: 0, at: 'x' })
+  assert.ok(same.steps.e2e, 'the same tree keeps its preview')
+})
+
+test('CLI: a mark with the name of a later step is refused and records nothing', (t) => {
+  const dir = scratch(t, 'run-state-order-'), git = repoAt(dir), a = A({ main: dir, base: git('rev-parse', 'HEAD') }), file = join(dir, paths(a).state)
+  mkdirSync(dirname(file), { recursive: true })
+  const text = JSON.stringify({ ...upTo(a, 'decide'), args: { tickets: a.tickets, project: a.project, parts: a.parts, base: a.base } })
+  writeFileSync(file, text)
+  const r = spawnSync('node', [CORE, 'mark', '--step', 'fix', '--rc', '0', ...flags(a).split(' ')], { encoding: 'utf8' })
+  assert.deepEqual([r.status, /fix cannot be recorded before decide/.test(r.stderr)], [2, true], 'planted: the fixer is skipped')
+  assert.equal(readFileSync(file, 'utf8'), text)
 })

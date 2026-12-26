@@ -24,6 +24,7 @@ fresh() {
 	g config core.hooksPath /dev/null
 	# With this setting git adds the diff to the message and cuts the message there, so the moved footer was lost.
 	g config commit.verbose true
+	g config commit.cleanup scissors
 	put a.txt base -m base
 	g switch -q -c claude-feat/x
 	put a.txt one -m "feat(a): change a" -m "The reason for a." -m "Refs: ABC-1"
@@ -63,6 +64,15 @@ raw2="$(g rev-parse HEAD)"
 fold >/dev/null
 assert "a second fold keeps the first tag" test "$(g rev-parse 'safety/pre-fold-claude-feat/x')" = "$raw"
 assert "a second fold has its own tag" test "$(g rev-parse 'safety/pre-fold-claude-feat/x-2')" = "$raw2"
+
+# Every footer line stays a footer, in its order, and once.
+fresh footers
+put a.txt two -m "feat(a): own" -m "Why." -m "Reviewed-by: R <r@example.com>
+Closes: ABC-1
+Refs: ABC-2"
+put a.txt three --squash=HEAD -m "More." -m "Refs: ABC-2"
+fold >/dev/null
+assert "a squash keeps each footer line (got: $(g log -1 --format='%(trailers)'))" test "$(g log -1 --format='%(trailers)' | paste -sd '|' -)" = "Reviewed-by: R <r@example.com>|Closes: ABC-1|Refs: ABC-2|"
 
 # main moved on: the fold must not carry the branch to the new main.
 fresh moved
