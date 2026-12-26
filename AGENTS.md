@@ -71,6 +71,11 @@ The new-machine steps are in `README.md`. To check a machine, run `bash claude/s
 
 `psyche` (marketplace `anaiis-io/psyche`) needs access to a private repo and the `psyche` engine on PATH. `claude/settings.json` pins its release tag in `extraKnownMarketplaces.psyche.source.ref`. To upgrade, change that tag and the tag in the `Brewfile` first, then install the matching engine and run `psyche setup`. Without access, set `psyche@psyche` to `false` in `enabledPlugins`, and export `HOMEBREW_NO_PSYCHE=1` in `~/.bashrc.local`: `brew-sync.sh install` and `check` then leave the engine out.
 
+## Workflows
+
+`claude/workflows/` holds `module-run`, the workflow that takes a ticket from the brief to the merge stop in any repo with a
+`.claude/factory.json`. Its guide is `claude/workflows/README.md`. The suites are `tests/test-workflow-*.sh`.
+
 ## Worktrees
 
 Worktrees live under `tmp/worktrees/<id>`. Git ignores `tmp/`, `tasks/`, and `spec/`. Those folders exist only in the main checkout.

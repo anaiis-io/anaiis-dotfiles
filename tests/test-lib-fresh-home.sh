@@ -41,7 +41,7 @@ assert_eq "1.2 two calls return two different folders" yes "$(yesno test "$H1" !
 assert_eq "1.3 the folder is not the real HOME" yes "$(yesno test "$H1" != "$HOME")"
 
 echo "--- 2. the links point at the repo under test"
-for name in hooks scripts rules commands skills agents; do
+for name in hooks scripts rules commands skills agents workflows; do
 	assert_eq "2.$name link target" "$REPO_DIR/claude/$name" "$(readlink "$H1/.claude/$name")"
 	assert_eq "2.$name link resolves to a folder" yes "$(yesno test -d "$H1/.claude/$name/")"
 done

@@ -1,0 +1,63 @@
+# module-run: one ticket, one branch, one PR
+
+`module-run` takes one or more tickets through every step: brief, build, review by Codex, fixes, docs, one test run for each commit, the PR, two CodeRabbit rounds, and the merge. It stops once, before the merge, and waits for you.
+
+It works in each repo that has `.claude/factory.json` on `main`. `install.sh` links this folder to `~/.claude/workflows`.
+
+## Start a run
+
+Ask Claude: "Run module-run for ABC-12". Claude starts the workflow with these arguments:
+
+| Argument | Meaning |
+|---|---|
+| `main` | The absolute path of the main checkout. The run switches its branch, so the checkout must be clean. |
+| `tickets` | The Linear ids. The first one names the logs and the footer of the commits. |
+| `slug` | The folder of the work: `tasks/<slug>/` |
+| `branch` | `claude-<type>/<ticket>-<description>` |
+| `ticket_type` | `feat`, `fix`, and so on, for the PR title |
+| `scope` | The commit scope. Needed when the repo has no parts. |
+| `project`, `parts` | Only when a command of the repo uses them |
+| `dry` | `true` lists the steps and their commands, and runs nothing |
+| `prod` | `false` leaves the release out |
+| `approve` | `["merge"]` opens the stop before the merge |
+
+- **Resume:** start the run again with the same arguments. The state file `tasks/<slug>/runs/<branch>/state.json` holds what is done.
+- **Merge:** read the PR, then start the run again with `approve: ["merge"]`.
+- **Logs:** `tasks/<slug>/logs/<ticket>/run.md` lists the steps, and `stages.md` lists the models and tokens.
+
+## Settings of a repo: `.claude/factory.json`
+
+```json
+{
+    "build": "make build",
+    "test": "make test"
+}
+```
+
+| Key | Needed | Meaning |
+|---|---|---|
+| `test` | yes | The checks of one commit. It runs in a fresh copy of the repo, with no secrets and no `.envrc`. |
+| `build` | no | Runs before `test` |
+| `preview` | no | Makes a preview and tests it. The last lines of its output must be `<short sha of HEAD> ...` and `PASS`. |
+| `release.deploy` | no | Puts `main` live after the merge. Without `release`, the run ends after the merge. |
+| `release.before` | no | Runs before the deploy, for example to print the version to go back to |
+| `release.check` | no | Tests the live result. Same output as `preview`. |
+| `merge` | no | `merge` (default) or `squash` |
+| `ci` | no | `true`: merge only when each GitHub check of the PR passed |
+| `private` | no | Paths that Codex may not read, for example `["exports"]`. `exports`, `.envrc.local`, `.dev.vars*`, `.neon`, and `.mcp.json` are always closed. |
+
+Each command is one line of shell with no single quote. These words are filled in: `<project>`, `<part>` (the command runs once for each part), `<parts>` (all parts), `<name>` (the ticket in lowercase), and `<out>` (a folder for the output).
+
+The run reads the file from the commit where the branch starts. A change of the file counts from the next run on.
+
+## Files
+
+| File | Content |
+|---|---|
+| `module-run.js` | Runs the step that the core returns |
+| `module-review.js` | The prompts of the build, decide, fix, and repair agents |
+| `lib/run-state.mjs` | The core: the order, the check of each step, the state file, and the model of each stage |
+| `lib/gate.sh` | Tests each commit, two at a time |
+| `lib/fold.sh` | Puts each correction into the commit that it corrects, before the first push |
+| `lib/codex-review.sh`, `lib/codex-exec.sh` | The review by Codex, which can only read |
+| `lib/clean-env.sh` | Keeps tokens away from the scripts |

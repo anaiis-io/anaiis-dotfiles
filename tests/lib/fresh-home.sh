@@ -7,7 +7,7 @@
 #   trap 'rm -rf "$H"' EXIT
 #   HOME="$H" bash some-script.sh
 #
-# The new HOME holds ~/.claude/{hooks,scripts,rules,commands,skills,agents} as links to
+# The new HOME holds ~/.claude/{hooks,scripts,rules,commands,skills,agents,workflows} as links to
 # <repo_dir>/claude/<name>, and ~/.claude/memory as a real folder with a fixture MEMORY.md, as
 # install.sh leaves it. repo_dir may be relative; the function makes it absolute and returns 1
 # when it is not a folder. Nothing else exists: no plans folder, no projects folder, no shell
@@ -25,7 +25,7 @@ fresh_home_new() {
 	repo_dir="$(CDPATH='' cd -- "$1" && pwd)" || return 1
 	home="$(mktemp -d "${TMPDIR:-/tmp}/fresh-home.XXXXXX")" || return 1
 	mkdir -p "$home/.claude/memory"
-	for name in hooks scripts rules commands skills agents; do
+	for name in hooks scripts rules commands skills agents workflows; do
 		ln -s "$repo_dir/claude/$name" "$home/.claude/$name"
 	done
 	printf '# Global Memory Index\n' >"$home/.claude/memory/MEMORY.md"
