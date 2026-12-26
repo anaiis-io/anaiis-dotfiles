@@ -335,7 +335,7 @@ echo "--- 9. the engine and its plugin have the same version"
 # The dump never changes an existing line, so an upgrade of the plugin could leave the old engine here.
 assert_eq "9.1 the Brewfile installs the psyche tag that settings.json pins" \
 	"$(jq -r '.extraKnownMarketplaces.psyche.source.ref' "$REPO_DIR/claude/settings.json")" \
-	"$(sed -n 's/^uv "psyche-harness".*@\(.*\)"$/\1/p' "$REPO_DIR/Brewfile")"
+	"$(sed -n 's/^uv "psyche-harness".*@\([^"]*\)".*/\1/p' "$REPO_DIR/Brewfile")"
 
 if [ -n "${COV:-}" ]; then
 	cov_end

@@ -69,7 +69,7 @@ The new-machine steps are in `README.md`. To check a machine, run `bash claude/s
 
 `ponytail` (marketplace `DietrichGebert/ponytail`) is the build-behavior layer. Its SessionStart hook injects the lazy-senior-dev ruleset into every session and subagent. `rules/behavioral.md` no longer carries code-size rules. `claude/settings.json` declares the plugin (`extraKnownMarketplaces.ponytail`, `enabledPlugins`). Its default level is `PONYTAIL_DEFAULT_MODE` in `bash/shared.bash`. `evals/ponytail/` holds the A/B suite that measured it.
 
-`psyche` (marketplace `anaiis-io/psyche`) needs access to a private repo and the `psyche` engine on PATH. `claude/settings.json` pins its release tag in `extraKnownMarketplaces.psyche.source.ref`. To upgrade, change that tag and the tag in the `Brewfile` first, then install the matching engine and run `psyche setup`. Without access, set `psyche@psyche` to `false` in `enabledPlugins`.
+`psyche` (marketplace `anaiis-io/psyche`) needs access to a private repo and the `psyche` engine on PATH. `claude/settings.json` pins its release tag in `extraKnownMarketplaces.psyche.source.ref`. To upgrade, change that tag and the tag in the `Brewfile` first, then install the matching engine and run `psyche setup`. Without access, set `psyche@psyche` to `false` in `enabledPlugins`, and export `HOMEBREW_NO_PSYCHE=1` in `~/.bashrc.local`: `brew-sync.sh install` and `check` then leave the engine out.
 
 ## Worktrees
 
