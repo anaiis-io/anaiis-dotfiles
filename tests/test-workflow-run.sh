@@ -15,7 +15,7 @@ cd "$REPO_DIR/claude/workflows" || exit 1
 
 # module-run.js with stub agent, workflow, and budget: no agent runs. $1 the args JSON, $2 a JSON list of replies,
 # one per agent call in order: {"stdout": "..."} for a command agent (it echoes the command), {"command": "..."} to
-# make it report another command, or {"ok": true, "notes": "..."} for a PM agent. Prints {calls, flows, result|error}.
+# make it report another command, or {"ok": true, "notes": "..."} for a PM agent. $3 (optional) fields of the module-review result. Prints {calls, flows, result|error}.
 run_mr() {
 	node --input-type=module -e '
 import { readFileSync } from "node:fs"
@@ -23,17 +23,18 @@ const [args, replies] = [JSON.parse(process.argv[1]), JSON.parse(process.argv[2]
 const src = readFileSync("module-run.js", "utf8").replace("export const meta", "const meta")
 const AsyncFunction = (async () => {}).constructor
 const calls = [], flows = []
+const sub = JSON.parse(process.argv[3] ?? "{}")
 let spent = 0
 async function agent(prompt, opts) {
 	const rep = replies[calls.length] ?? {}
 	const cmd = prompt.split("\n")[1]
-	calls.push({ label: opts.label, model: opts.model, effort: opts.effort, cmd: rep.ok === undefined ? cmd : null, prompt })
+	calls.push({ label: opts.label, agent: opts.agentType, model: opts.model, effort: opts.effort, cmd: rep.ok === undefined ? cmd : null, prompt })
 	spent += 10
 	if (rep.throw) throw new Error(rep.throw)
 	if (rep.ok !== undefined) return rep
 	return { command: rep.command ?? cmd, exit_code: rep.exit ?? 0, stdout: rep.stdout }
 }
-async function workflow(ref, a) { flows.push({ ref, a }); return { stage: a.stage, result: { cause: "c", commits: ["c1"], gate_command_fault: false, skills: [] } } }
+async function workflow(ref, a) { flows.push({ ref, a }); return { stage: a.stage, result: { cause: "c", commits: ["c1"], gate_command_fault: false, skills: [], lacked: "", ...sub } } }
 const budget = { spent: () => spent }
 try {
 	const result = await new AsyncFunction("args", "agent", "parallel", "phase", "log", "workflow", "budget", src)(args, agent, null, () => {}, () => {}, workflow, budget)
@@ -41,7 +42,7 @@ try {
 } catch (e) {
 	console.log(JSON.stringify({ calls, flows, error: e.message }))
 }
-' "$1" "$2"
+' "$@"
 }
 # The core output as the core prints it: seq and check added by the core function signed. The stubs reply with
 # it, so a drift of the fnv copy in module-run.js fails this test. $1 a JSON object, $2 its seq.
@@ -73,6 +74,16 @@ assert "docs on a published branch are normal commits (got: $pub)" holds "$pub" 
 PR="$(sign '{"status":"run","step":{"n":10,"id":"pr-body","kind":"agent","task":"pr","stage":"pm","model":"claude-sonnet-5-6","effort":"medium","base":"b0","logs":"/m/l","mark":"MARK-PR"}}' 1)"
 pr="$(run_mr "$ARGS" "$(jq -nc --arg a "$PR" --arg b "$WAITS" '[{stdout:$a},{ok:true,notes:"n"},{stdout:$b}]')" 2>&1)"
 assert "the PR body lists the commits in reading order (got: $pr)" holds "$pr" '.calls[1].prompt | contains("git log --reverse b0..HEAD") and contains("Validation is short")'
+assert "each command runs on the small agent, and docs on the one with its skill" holds "$out" '[.calls[].agent] == ["factory-runner", "factory-runner", "factory-runner", "factory-docs", "factory-runner"]'
+assert "a PM step runs as factory-stage and hears the rules and the lookup" holds "$pr" '.calls[1].agent == "factory-stage" and (.calls[1].prompt | contains("~/.claude/rules/code-style.md") and contains("find-skill.sh") and contains("return ok false, and name the tool"))'
+# What an agent lacked comes first in the summary, so the cut at 100 characters cannot hide it.
+out2="$(run_mr "$ARGS" "$replies" '{"lacked":"mcp__x__Y","skills":[{"name":"agent-skills:a","loaded":"start"},{"name":"agent-skills:b","loaded":"file"}]}' 2>&1)"
+assert "a missing tool and an extra skill open the summary (got: $out2)" holds "$out2" '.calls[2].cmd | endswith("--summary lacks_mcp_x_Y_skill_b=file_cause_c_commits_c1_gate_fault_false")'
+FAILED="$(sign '{"marked":{"id":"docs","status":"failed"},"next":{"status":"failed","step":{"id":"docs"},"evidence":null}}' 2)"
+out2="$(run_mr "$ARGS" "$(jq -nc --arg a "$(sign "$DOCS" 1)" --arg b "$FAILED" '[{stdout:$a},{ok:false,lacked:"mcp__x__Y",skills:[],notes:"no Linear"},{stdout:$b}]')" 2>&1)"
+assert "a step that failed for a missing tool names the tool in the result of the run (got: $out2)" holds "$out2" '.result.status == "failed" and .result.evidence == "docs: lacks mcp__x__Y; no Linear"'
+out2="$(run_mr "$ARGS" "$replies" '{"lacked":"None."}' 2>&1)"
+assert "the word none is no missing tool" holds "$out2" '.calls[2].cmd | contains("lacks") | not'
 assert "a PM step runs on its model" holds "$out" '.calls[3].model == "claude-sonnet-5-6" and .calls[3].label == "docs"'
 assert "the summary is one word with no character that the shell reads, so the command needs no quotes" holds "$out" '.calls[4].cmd | startswith("MARK-DOCS --rc 0 ") and (split("--summary ")[1] | test("^[A-Za-z0-9,.:/=+_-]+$"))'
 

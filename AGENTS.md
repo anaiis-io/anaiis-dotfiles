@@ -74,7 +74,7 @@ The new-machine steps are in `README.md`. To check a machine, run `bash claude/s
 ## Workflows
 
 `claude/workflows/` holds `module-run`, the workflow that takes a ticket from the brief to the merge stop in any repo with a
-`.claude/factory.json`. Its guide is `claude/workflows/README.md`. The suites are `tests/test-workflow-*.sh`.
+`.claude/factory.json`. Its guide is `claude/workflows/README.md`. Its agents are `claude/agents/factory-*.md`. The suites are `tests/test-workflow-*.sh`.
 
 ## Worktrees
 

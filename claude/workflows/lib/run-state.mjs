@@ -26,10 +26,12 @@ export const LIB = '~/.claude/workflows/lib'
 export const CORE = 'node ' + LIB + '/run-state.mjs'
 const DIR = dirname(dirname(realpathSync(fileURLToPath(import.meta.url))))
 export const REVIEW = join(DIR, 'module-review.js')
+// The agents that the workflow starts. Their definitions change a run like its code does.
+export const AGENTS = ['runner', 'stage', 'build', 'decide', 'fix', 'repair', 'docs'].map((x) => '../agents/factory-' + x + '.md')
 // The version of the workflow in <dir>: a hash of each file that runs, so an edit with no commit counts too, and the
 // commit for a reader of the log. self: the id that module-run.js holds, see SELF there.
 export function versionOf(dir = DIR) {
-  const files = ['module-run.js', 'module-review.js', ...readdirSync(join(dir, 'lib')).filter((x) => /^[^.].*\.(mjs|sh|json)$/.test(x)).sort().map((x) => 'lib/' + x)]
+  const files = ['module-run.js', 'module-review.js', ...readdirSync(join(dir, 'lib')).filter((x) => /^[^.].*\.(mjs|sh|json)$/.test(x)).sort().map((x) => 'lib/' + x), ...AGENTS]
   const h = createHash('sha256')
   // A file that an update removed is a change like any other: the step that just ended must still be recorded.
   const text = (f) => { try { return readFileSync(join(dir, f), 'utf8') } catch { return null } }
@@ -37,8 +39,8 @@ export function versionOf(dir = DIR) {
   // A git hook sets GIT_DIR, and git prefers it to the folder.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')))
   const git = (...x) => { try { return execFileSync('git', ['-C', dir, ...x], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return null } }
-  const commit = git('log', '-1', '--format=%h', '--', '.') || 'no commit'
-  return { hash: h.digest('hex').slice(0, 12), commit: commit + (git('status', '--porcelain', '--', '.') ? ' with uncommitted changes' : ''), missing: files.find((f) => text(f) === null), self: text('module-run.js')?.match(/^const SELF = '([0-9a-f]{8})'$/m)?.[1] }
+  const commit = git('log', '-1', '--format=%h', '--', '.', ...AGENTS) || 'no commit'
+  return { hash: h.digest('hex').slice(0, 12), commit: commit + (git('status', '--porcelain', '--', '.', ...AGENTS) ? ' with uncommitted changes' : ''), missing: files.find((f) => text(f) === null), self: text('module-run.js')?.match(/^const SELF = '([0-9a-f]{8})'$/m)?.[1] }
 }
 // Why this run must not go on, or null. started: the version in the state file. now: the version on disk.
 export function drift(started, now, self) {
