@@ -200,6 +200,15 @@
                         "command": "${CLAUDE_CODE_SHELL:-bash} $HOME/.claude/hooks/context-watch.sh"
                     }
                 ]
+            },
+            {
+                "matcher": "Agent|Workflow",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": "${CLAUDE_CODE_SHELL:-bash} $HOME/.claude/hooks/cost-guard.sh"
+                    }
+                ]
             }
         ],
         "PreToolUse": [
@@ -249,7 +258,7 @@
                 ]
             },
             {
-                "matcher": "Agent|WebFetch",
+                "matcher": "Agent|Workflow",
                 "hooks": [
                     {
                         "type": "command",

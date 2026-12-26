@@ -94,9 +94,10 @@ export CLAUDE_CODE_DISABLE_MOUSE_CLICKS="0"
 # Haiku 5.5 also has a 1M window).
 export CLAUDE_AUTOCOMPACT_PCT_OVERRIDE="60"
 
-# cost-guard.sh cap on general-purpose Agent spawns per session. Hooks inherit
-# the shell env. The settings.json "env" block does not reach them.
-export COST_GUARD_GP_LIMIT="75"
+# cost-guard.sh asks before a session starts more than this many agents, workflow
+# agents included. Of 101 sessions with agents (2026-08 to 2026-12), the busiest had 182.
+# Hooks inherit the shell env. The settings.json "env" block does not reach them.
+export COST_GUARD_AGENT_LIMIT="200"
 
 # Privacy and traffic.
 # export DISABLE_TELEMETRY="1"

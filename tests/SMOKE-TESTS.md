@@ -146,19 +146,21 @@ Claude rewrites the output without the em dash and retries.
 
 ---
 
-## S10: Cost guard blocks GP agent above cap
+## S10: Cost guard asks before more agents start
 
-**Precondition:** `COST_GUARD_GP_LIMIT` is at default (5) or set to a low
-number (e.g., 2). Session stamp file pre-seeded or spawns accumulated.
+**Precondition:** Claude Code runs with `COST_GUARD_AGENT_LIMIT=1`, also in
+bypass-permissions mode.
 
 **Steps:**
-1. Trigger enough general-purpose agent spawns to exceed the cap.
+1. Ask Claude to run a workflow with two small agents.
+2. Ask Claude to run it again. Answer the question of the cost guard with No.
+3. Ask Claude to run it again. Answer with Yes.
 
-**Expected:** On spawn N+1 (where N = cap), hook outputs
-`[COST GATE BLOCK] General-purpose agent #N+1 exceeds session cap (N).`
-and exits 2. Claude surfaces the block to the user.
+**Expected:** Step 1 asks nothing. Step 2 starts nothing. In step 3, the
+workflow runs to its end without a second call.
 
-**Fail condition:** Agent spawns continue past cap with no block.
+**Fail condition:** The second workflow starts without a question, or it does
+not run after the Yes.
 
 ---
 
