@@ -91,7 +91,7 @@ export function loadConfig(text, where = CONFIG) {
   }
   if (c.merge !== undefined && !['merge', 'squash'].includes(c.merge)) bad('merge must be merge or squash')
   if (c.ci !== undefined && typeof c.ci !== 'boolean') bad('ci must be true or false')
-  if (c.private !== undefined && !(Array.isArray(c.private) && c.private.every((p) => typeof p === 'string' && /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(p)))) bad('private must be a list of paths in the repo')
+  if (c.private !== undefined && !(Array.isArray(c.private) && c.private.every((p) => typeof p === 'string' && /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(p) && !p.split('/').some((x) => x === '.' || x === '..')))) bad('private must be a list of paths in the repo, with no . or ..')
   // A repo with one part needs no project and no part: no command asks for them.
   const all = Object.values(cmds).filter(Boolean).join(' ')
   return { merge: 'merge', ci: false, private: [], ...c, project: all.includes('<project>'), parts: /<parts?>/.test(all) }

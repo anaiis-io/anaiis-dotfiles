@@ -63,7 +63,7 @@ main() {
 	# one once.
 	cat >"$tmp/editor" <<'EDITOR'
 #!/usr/bin/env bash
-footer='^(Refs|Closes|[A-Z][a-z]+(-[a-z]+)*-by): '
+footer='^(Refs|Closes|[A-Z][A-Za-z]*(-[A-Za-z]+)+): '
 lines="$(grep -E "$footer" "$1" | awk '!seen[$0]++')"
 {
 	grep -vE "$footer" "$1"

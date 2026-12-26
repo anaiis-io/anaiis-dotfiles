@@ -68,11 +68,12 @@ assert "a second fold has its own tag" test "$(g rev-parse 'safety/pre-fold-clau
 # Every footer line stays a footer, in its order, and once.
 fresh footers
 put a.txt two -m "feat(a): own" -m "Why." -m "Reviewed-by: R <r@example.com>
+Co-Authored-By: C <c@example.com>
 Closes: ABC-1
 Refs: ABC-2"
 put a.txt three --squash=HEAD -m "More." -m "Refs: ABC-2"
 fold >/dev/null
-assert "a squash keeps each footer line (got: $(g log -1 --format='%(trailers)'))" test "$(g log -1 --format='%(trailers)' | paste -sd '|' -)" = "Reviewed-by: R <r@example.com>|Closes: ABC-1|Refs: ABC-2|"
+assert "a squash keeps each footer line (got: $(g log -1 --format='%(trailers)'))" test "$(g log -1 --format='%(trailers)' | paste -sd '|' -)" = "Reviewed-by: R <r@example.com>|Co-Authored-By: C <c@example.com>|Closes: ABC-1|Refs: ABC-2|"
 
 # main moved on: the fold must not carry the branch to the new main.
 fresh moved
