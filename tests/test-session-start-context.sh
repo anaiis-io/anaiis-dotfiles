@@ -250,6 +250,16 @@ assert_eq "T9b: stamp advances once the advisory is genuinely emitted" "$T9_STAM
 # ---- Summary ----------------------------------------------------------------
 
 echo
+echo "--- T10: secret variables are named, never shown"
+
+T10_HOME=$(mktemp -d)
+T10_CTX=$(make_input startup t10 /tmp | env -i HOME="$T10_HOME" PATH="$PATH" MY_API_TOKEN=made-up-value GITHUB_PAT=made-up-value MAX_OUTPUT_TOKENS=5 NPM_TOKEN_COUNT=5 \
+	CLAUDE_CODE_MESSAGING_TOKEN=x "$BASH" "$HOOK" | jq -r '.hookSpecificOutput.additionalContext')
+assert_contains "T10a: the name of the variable is in the context" "$T10_CTX" "can read them: GITHUB_PAT MY_API_TOKEN."
+assert_eq "T10b: the value is not" "$(grep -c made-up-value <<<"$T10_CTX")" 0
+rm -rf "$T10_HOME"
+
+echo
 echo "============================================================"
 echo "  Tests passed: $PASS"
 echo "  Tests failed: $FAIL"

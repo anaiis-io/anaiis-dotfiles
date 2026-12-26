@@ -10,6 +10,7 @@
 #                    + monthly staleness advisory (stamp advances only when
 #                    an advisory was actually emitted, not on every check)
 #   compact       -> global memory payload + newest project handoff restore
+#   all but resume -> the names of variables that look like secrets
 #   resume        -> no injection; the payload already lives in the
 #                    transcript being resumed, re-injecting would duplicate it
 #
@@ -159,6 +160,20 @@ ${STALE}"
 		fi
 		;;
 esac
+
+# A secret in the environment of the session reaches every command and every agent. Name it, never its value.
+# CLAUDE_CODE_* belongs to the harness.
+# The guard decides which name looks like a secret, so both use one list.
+SECRET_VARS=$(compgen -e | grep -v '^CLAUDE_CODE_' | PYTHONPATH="$(dirname "$(realpath "${BASH_SOURCE[0]}")")" python3 -B -S -c '
+import sys, guard
+print(" ".join(n for n in sys.stdin.read().split() if guard.SECRET_NAME.search(n)))' 2>/dev/null) || true
+if [ -n "$SECRET_VARS" ]; then
+	EXTRA_PAYLOAD="${EXTRA_PAYLOAD}
+## Secrets in this shell
+
+These variables look like secrets, and every command of this session can read them: ${SECRET_VARS% }. Tell the user once. The safe way is \`direnv exec . COMMAND\`, which gives a secret to one command only.
+"
+fi
 
 FULL_PAYLOAD="${GLOBAL_PAYLOAD}${EXTRA_PAYLOAD}"
 
