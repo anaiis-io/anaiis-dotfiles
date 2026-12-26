@@ -119,8 +119,4 @@ fi
 
 rm -f /tmp/em-dash.stderr
 
-echo
-echo "──────────────────────────────────────────────"
-echo "test-em-dash-guard: $PASS passed, $FAIL failed"
-echo "──────────────────────────────────────────────"
-[ "$FAIL" -eq 0 ]
+summary

@@ -76,5 +76,4 @@ assert_eq "2.1 no rule file mentions rtk" "" "$(tracked_hits claude/rules)"
 assert_eq "2.2 README does not mention rtk" "" "$(tracked_hits README.md)"
 assert_eq "2.3 no tracked file other than Brewfile mentions rtk" "" "$(tracked_hits . | grep -vx Brewfile)"
 
-printf '\ntest-no-rtk: %s passed, %s failed\n' "$PASS" "$FAIL"
-[ "$FAIL" -eq 0 ]
+summary

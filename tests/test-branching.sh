@@ -151,8 +151,4 @@ fi
 
 rm -f /tmp/block-hook.stderr
 
-echo
-echo "──────────────────────────────────────────────"
-echo "test-branching: $PASS passed, $FAIL failed"
-echo "──────────────────────────────────────────────"
-[ "$FAIL" -eq 0 ]
+summary

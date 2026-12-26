@@ -155,5 +155,4 @@ echo "# 3. README.md and AGENTS.md name only tracked repo paths"
 assert_eq "3.1 README.md names only tracked paths" "" "$(doc_path_misses "$REPO_DIR" "$REPO_DIR/README.md")"
 assert_eq "3.2 AGENTS.md names only tracked paths" "" "$(doc_path_misses "$REPO_DIR" "$REPO_DIR/AGENTS.md")"
 
-printf '\ntest-no-stale-refs: %s passed, %s failed\n' "$PASS" "$FAIL"
-[ "$FAIL" -eq 0 ]
+summary

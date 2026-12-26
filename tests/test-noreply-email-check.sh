@@ -589,6 +589,4 @@ seed_dest "$M13" "$WORK/merge13-other.git" "$M13C2" refs/heads/feat7
 assert_eq "13.10 the same merge is rejected for a destination that lacks the legacy commit" rejected \
 	"$(try_push "$M13" "$WORK/merge13-other.git" feat7:refs/heads/feat7)"
 
-echo
-echo "=== Results: $PASS passed, $FAIL failed ==="
-[ "$FAIL" -eq 0 ]
+summary

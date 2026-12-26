@@ -165,5 +165,4 @@ assert_eq "4.6 the identity step names the noreply address" yes \
 assert_eq "4.7 the Contribute section names the test command" yes \
 	"$([ "$(section "$README" Contribute | grep -c 'run-all\.sh')" -ge 1 ] && echo yes || echo no)"
 
-printf '\ntest-readme: %s passed, %s failed\n' "$PASS" "$FAIL"
-[ "$FAIL" -eq 0 ]
+summary

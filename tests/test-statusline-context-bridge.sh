@@ -103,12 +103,4 @@ else
 	fail "T5: statusline produced no output without session_id"
 fi
 
-# ---- Summary ----------------------------------------------------------------
-
-echo
-echo "============================================================"
-echo "  Tests passed: $PASS"
-echo "  Tests failed: $FAIL"
-echo
-
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

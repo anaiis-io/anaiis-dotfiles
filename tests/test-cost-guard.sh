@@ -180,12 +180,4 @@ fi
 
 rm -f "$STAMP_LIM"
 
-# ── Summary ───────────────────────────────────────────────────────────────────
-
-echo
-echo "============================================================"
-echo "  Tests passed: $PASS"
-echo "  Tests failed: $FAIL"
-echo
-
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

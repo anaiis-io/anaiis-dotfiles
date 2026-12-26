@@ -336,6 +336,5 @@ if [ -n "${COV:-}" ]; then
 	cov_end
 	cov_report "$LINT" "$REPO_DIR/claude/hooks/repo-commit-msg.sh"
 fi
-echo
-echo "test-commit-msg-lint: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ]
+
+summary

@@ -17,15 +17,6 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$REPO_DIR/tests/lib/assert.sh"
 HOOK="$REPO_DIR/claude/hooks/session-start-context.sh"
 
-if [ ! -f "$HOOK" ]; then
-	echo "  FAIL  hook not found at $HOOK"
-	echo
-	echo "============================================================"
-	echo "  Tests passed: 0"
-	echo "  Tests failed: 1"
-	exit 1
-fi
-
 make_input() {
 	local source="$1" sid="$2" cwd="$3"
 	jq -n --arg src "$source" --arg sid "$sid" --arg cwd "$cwd" \
@@ -236,10 +227,4 @@ assert_contains "T10a: the name of the variable is in the context" "can read the
 assert_eq "T10b: the value is not" 0 "$(grep -c made-up-value <<<"$T10_CTX")"
 rm -rf "$T10_HOME"
 
-echo
-echo "============================================================"
-echo "  Tests passed: $PASS"
-echo "  Tests failed: $FAIL"
-echo
-
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

@@ -193,7 +193,4 @@ fi
 run_empty "$JSON_SCRIPT"
 assert_eq "json.4 no staged json exits 0" "0" "$?"
 
-# ── Summary ──────────────────────────────────────────────────────────────────
-echo ""
-echo "Results: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

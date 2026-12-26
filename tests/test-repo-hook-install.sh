@@ -344,6 +344,5 @@ if [ -n "${COV:-}" ]; then
 	cov_end
 	cov_report "$INSTALLER" "$ENSURE" "$AUDIT"
 fi
-echo
-echo "test-repo-hook-install: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ]
+
+summary

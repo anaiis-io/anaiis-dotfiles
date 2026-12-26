@@ -187,9 +187,4 @@ printf '{"type":"attachment","attachment":{"type":"hook_additional_context","hoo
 run_doctor "$OUT_DIR/7d.out" "$T7_TRANSCRIPTS"
 assert_contains "7d.1 genuine attachment record is detected as receipt" "H.1 a real transcript carries a genuine SessionStart additionalContext attachment" "$(cat "$OUT_DIR/7d.out")"
 
-# ── Summary ───────────────────────────────────────────────────────────────
-echo
-echo "──────────────────────────────────────────────"
-echo "test-memory-doctor-guardrails: $PASS passed, $FAIL failed"
-echo "──────────────────────────────────────────────"
-[ "$FAIL" -eq 0 ]
+summary

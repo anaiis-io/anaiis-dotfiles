@@ -15,15 +15,6 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$REPO_DIR/tests/lib/assert.sh"
 HOOK="$REPO_DIR/claude/hooks/context-watch.sh"
 
-if [ ! -f "$HOOK" ]; then
-	echo "  FAIL  hook not found at $HOOK"
-	echo
-	echo "============================================================"
-	echo "  Tests passed: 0"
-	echo "  Tests failed: 1"
-	exit 1
-fi
-
 make_input() {
 	local sid="$1"
 	jq -n --arg sid "$sid" '{"session_id": $sid, "hook_event_name": "PostToolUse", "tool_name": "Read"}'
@@ -79,12 +70,4 @@ rm -f "$T3_PCT" "$T3_FLAG"
 T3_CTX=$(printf '%s' "$T3_RESULT" | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null)
 assert_contains "T3: 75% emits a directive" "/compact" "$T3_CTX"
 
-# ---- Summary ----------------------------------------------------------------
-
-echo
-echo "============================================================"
-echo "  Tests passed: $PASS"
-echo "  Tests failed: $FAIL"
-echo
-
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

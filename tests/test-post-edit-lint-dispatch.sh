@@ -199,7 +199,4 @@ else
 	echo "  SKIP  11.x ruff not installed"
 fi
 
-# ── Summary ──────────────────────────────────────────────────────────────────
-echo ""
-echo "Results: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

@@ -94,9 +94,4 @@ if [ -z "${FRESH_HOME_INNER:-}" ]; then
 	assert_eq "5.2 it leaves nothing in TMPDIR" "" "$(ls -A "$LEFT")"
 fi
 
-echo
-echo "============================================================"
-echo "  Tests passed: $PASS"
-echo "  Tests failed: $FAIL"
-echo
-[ "$FAIL" -eq 0 ]
+summary

@@ -690,6 +690,4 @@ assert_eq "12.18 a noreply address: the doctor does not call gh api user" 0 "$({
 GH_LOG="$TMPD/gh-api-user.log" doctor "$H"
 assert_eq "12.19 an empty address: the doctor calls gh api user once, for the fix text" 1 "$({ cat "$TMPD/gh-api-user.log" 2>/dev/null || true; } | grep -c 'api user' || true)"
 
-echo ""
-echo "Results: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

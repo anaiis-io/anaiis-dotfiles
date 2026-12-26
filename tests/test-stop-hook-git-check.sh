@@ -5,12 +5,13 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=tests/lib/fresh-home.sh
 source "$ROOT/tests/lib/fresh-home.sh"
+# shellcheck source=tests/lib/assert.sh
+source "$ROOT/tests/lib/assert.sh"
 test_home="$(fresh_home_new "$ROOT")"
 trap 'rm -rf -- "$test_home"' EXIT
 export HOME="$test_home"
 HOOK="$HOME/.claude/hooks/stop-hook-git-check.sh"
 DEFAULT_STOP='{"stop_hook_active":false,"permission_mode":"default"}'
-FAIL=0
 
 valid_feedback() {
 	local file="$1"
@@ -26,16 +27,14 @@ check_stop() {
 	local label="$1" expected="$2" input="${3-$DEFAULT_STOP}" status=0
 	bash "$HOOK" <<<"$input" >"$HOME/out" 2>"$HOME/err" || status=$?
 	if [[ "$status" != "$expected" || -s "$HOME/out" ]]; then
-		printf 'FAIL %s (got exit %s, expected %s, or unexpected stdout)\n' "$label" "$status" "$expected"
+		fail "$label" "got exit $status, expected $expected, or unexpected stdout"
 	elif [[ "$expected" == 0 && -s "$HOME/err" ]]; then
-		printf 'FAIL %s (unexpected feedback)\n' "$label"
+		fail "$label" "unexpected feedback"
 	elif [[ "$expected" == 2 ]] && ! valid_feedback "$HOME/err"; then
-		printf 'FAIL %s (missing or conflicting instructions)\n' "$label"
+		fail "$label" "missing or conflicting instructions"
 	else
-		printf 'PASS %s\n' "$label"
-		return
+		pass "$label"
 	fi
-	FAIL=$((FAIL + 1))
 }
 
 cd "$HOME"
@@ -75,15 +74,12 @@ check_stop "clean branch at remote tip" 0
 printf 'local\n' >untracked
 check_stop "untracked files alone" 0
 git add untracked
-before="$(git write-tree)"
+before="$(git write-tree) $(git rev-parse HEAD)"
 check_stop "new file staged for commit" 2
-[[ "$(git write-tree)" == "$before" && "$(git rev-parse HEAD)" == "$(git rev-parse origin/local-only)" ]] || {
-	echo "FAIL hook changed the index or HEAD"
-	exit 1
-}
+assert_eq "the hook leaves the index and HEAD alone" "$before" "$(git write-tree) $(git rev-parse HEAD)"
 git commit -qm "new file"
 git update-ref refs/remotes/origin/local-only HEAD
 printf '## Deferred\nReview later\n' >"$HOME/.claude/coderabbit-deferred.md"
 check_stop "deferred review alone" 0
 
-exit "$FAIL"
+summary

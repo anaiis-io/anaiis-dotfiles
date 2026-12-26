@@ -245,11 +245,6 @@ test_pre_compact_memory_capped_at_five
 test_pre_compact_sanitizes_unsafe_session_id
 test_pre_compact_empty_cwd
 
-echo
-echo "═══════════════════════════════════════════════════════"
-printf " Results: %d passed, %d failed\n" "$PASS" "$FAIL"
-echo "═══════════════════════════════════════════════════════"
-
 # ── Manual verification scenarios ────────────────────────────────────────────
 cat <<'MANUAL'
 
@@ -286,4 +281,4 @@ SCENARIO 5: Auto-compact hook fires
 
 MANUAL
 
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

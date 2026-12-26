@@ -131,6 +131,4 @@ assert_eq "2.4 an alias without --model is reported" "claude-opus: model '', exp
 assert_eq "2.5 a cp alias is reported" "alias cp='cp -iv'" \
 	"$(dump "$(command -v bash)" "$TMPD/cp-alias.bash" | grep -E '^alias (cp|mv)=')"
 
-echo ""
-echo "Results: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

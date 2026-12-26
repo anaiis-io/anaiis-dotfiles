@@ -18,15 +18,6 @@ REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 . "$REPO_DIR/tests/lib/assert.sh"
 SCRIPT="$REPO_DIR/claude/scripts/migrate-memory.sh"
 
-if [ ! -f "$SCRIPT" ]; then
-	echo "  FAIL  script not found at $SCRIPT"
-	echo
-	echo "============================================================"
-	echo "  Tests passed: 0"
-	echo "  Tests failed: 1"
-	exit 1
-fi
-
 # ---- T1: default invocation (no flags) is dry-run, mutates nothing --------
 
 echo
@@ -132,12 +123,4 @@ assert_eq "T4: --apply creates a real folder with a MEMORY.md index" \
 		&& [ -f "$T4_HOME/.claude/memory/MEMORY.md" ] && echo yes || echo no)"
 rm -rf "$T4_HOME"
 
-# ---- Summary ----------------------------------------------------------------
-
-echo
-echo "============================================================"
-echo "  Tests passed: $PASS"
-echo "  Tests failed: $FAIL"
-echo
-
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

@@ -146,6 +146,4 @@ chmod +x "$TMPD/stub-claude/claude"
 E2E=1 PATH="$TMPD/stub-claude:$PATH" bash "$REPO_DIR/tests/e2e-bash-shell.sh" >/dev/null 2>&1
 assert_eq "7.1 the e2e suite exits 1 when every case is NOT RUN" 1 "$?"
 
-echo ""
-echo "Results: $PASS passed, $FAIL failed"
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

@@ -61,16 +61,6 @@ rm -rf "$B1P_HOME" "$B1P_PROJ"
 echo
 echo "--- B2: cleanup-sessions.py --prune-markers"
 
-if [ ! -f "$CLEANUP_SCRIPT" ]; then
-	echo "  SKIP  cleanup-sessions.py not found at $CLEANUP_SCRIPT"
-	echo
-	echo "============================================================"
-	echo "  Tests passed: $PASS"
-	echo "  Tests failed: $FAIL"
-	echo
-	[ "$FAIL" -eq 0 ] && exit 0 || exit 1
-fi
-
 # B2-key: orphan markers removed; non-marker /tmp/ files untouched
 echo
 echo "--- B2-key: orphan markers removed, sentinel untouched"
@@ -124,12 +114,4 @@ assert_file_exists "B2-live-guard: marker with live JSONL preserved" "$LIVE_MARK
 rm -f "$LIVE_MARKER" "$LIVE_PROJ_DIR/${LIVE_SID}.jsonl"
 rmdir "$LIVE_PROJ_DIR"
 
-# ── Summary ───────────────────────────────────────────────────────────────────
-
-echo
-echo "============================================================"
-echo "  Tests passed: $PASS"
-echo "  Tests failed: $FAIL"
-echo
-
-[ "$FAIL" -eq 0 ] && exit 0 || exit 1
+summary

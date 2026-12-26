@@ -73,9 +73,4 @@ else
 	assert_eq "5.2 a script that never ran reports zero hits" "cov: $TMPD/never.sh 0/9 0%" "$(cov_report "$TMPD/never.sh" | grep '^cov: /')"
 fi
 
-echo
-echo "============================================================"
-echo "  Tests passed: $PASS"
-echo "  Tests failed: $FAIL"
-echo
-[ "$FAIL" -eq 0 ]
+summary

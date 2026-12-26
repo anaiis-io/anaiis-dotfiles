@@ -257,9 +257,4 @@ assert_eq "8.1 no tracked path starts with claude/memory/" "" \
 assert_eq "8.2 .gitignore ignores claude/memory/" yes \
 	"$(git -C "$REPO_DIR" check-ignore -q claude/memory/probe.md && echo yes || echo no)"
 
-# ── Summary ───────────────────────────────────────────────────────────────
-echo
-echo "──────────────────────────────────────────────"
-echo "test-rules-integrity: $PASS passed, $FAIL failed"
-echo "──────────────────────────────────────────────"
-[ "$FAIL" -eq 0 ]
+summary
