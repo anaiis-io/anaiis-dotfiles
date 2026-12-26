@@ -18,48 +18,11 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 BLOCK_HOOK="$REPO_DIR/claude/hooks/block-edit-on-main.sh"
 ADVISORY_HOOK="$REPO_DIR/claude/hooks/list-merged-claude-branches.sh"
 SETTINGS="$REPO_DIR/claude/settings.json"
-
-PASS=0
-FAIL=0
-
-assert_exit() {
-	local name="$1" expected="$2" actual="$3"
-	if [ "$expected" = "$actual" ]; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected exit=%s, got %s\n' \
-			"$name" "$expected" "$actual"
-		FAIL=$((FAIL + 1))
-	fi
-}
-
-assert_contains() {
-	local name="$1" needle="$2" haystack="$3"
-	if printf '%s' "$haystack" | grep -qF -- "$needle"; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected to contain: %s\n' \
-			"$name" "$needle"
-		FAIL=$((FAIL + 1))
-	fi
-}
-
-assert_not_contains() {
-	local name="$1" needle="$2" haystack="$3"
-	if printf '%s' "$haystack" | grep -qF -- "$needle"; then
-		printf '  FAIL  %s\n        expected NOT to contain: %s\n' \
-			"$name" "$needle"
-		FAIL=$((FAIL + 1))
-	else
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	fi
-}
 
 # Helper: run block-edit-on-main.sh inside a temp repo on a given branch.
 # Usage: run_block_hook <branch> [file_path]
@@ -114,13 +77,13 @@ run_advisory_hook() {
 # ── 2. block-edit-on-main regression ─────────────────────────────────────
 echo "# 2. block-edit-on-main regression"
 RC=$(run_block_hook "main")
-assert_exit "2.1 blocks edit on main (exit 2)" "2" "$RC"
+assert_eq "2.1 blocks edit on main (exit 2)" "2" "$RC"
 
 RC=$(run_block_hook "feat/my-feature")
-assert_exit "2.2 allows edit on feature branch (exit 0)" "0" "$RC"
+assert_eq "2.2 allows edit on feature branch (exit 0)" "0" "$RC"
 
 RC=$(run_block_hook "claude-refactor/some-topic")
-assert_exit "2.3 allows edit on claude-* branch (exit 0)" "0" "$RC"
+assert_eq "2.3 allows edit on claude-* branch (exit 0)" "0" "$RC"
 
 # ── 3. block-edit-on-main message content ────────────────────────────────
 echo "# 3. block message suggests branching first"
@@ -134,7 +97,7 @@ assert_contains "3.3 message gives the full worktree command that rules/git.md r
 # In the dotfiles repo a worktree is the default, so the message names it before the in-place branch.
 WT_LINE=$(printf '%s\n' "$STDERR" | grep -n 'worktree add' | head -n 1 | cut -d: -f1)
 BR_LINE=$(printf '%s\n' "$STDERR" | grep -n 'git checkout -b' | head -n 1 | cut -d: -f1)
-assert_exit "3.4 message names the worktree before the in-place branch" "0" "$([ "${WT_LINE:-99}" -lt "${BR_LINE:-0}" ] && echo 0 || echo 1)"
+assert_eq "3.4 message names the worktree before the in-place branch" "0" "$([ "${WT_LINE:-99}" -lt "${BR_LINE:-0}" ] && echo 0 || echo 1)"
 
 # ── 4. block-edit-on-main plans exemption ────────────────────────────────
 echo "# 4. plans/ exemption"
@@ -145,7 +108,7 @@ echo "# 4. plans/ exemption"
 PLANS_HOME="$(cd "$(mktemp -d)" && pwd -P)"
 mkdir -p "$PLANS_HOME/.claude/plans"
 RC=$(HOME="$PLANS_HOME" run_block_hook "main" "$PLANS_HOME/.claude/plans/my-plan.md")
-assert_exit "4.1 plans path exempt from block on main (exit 0)" "0" "$RC"
+assert_eq "4.1 plans path exempt from block on main (exit 0)" "0" "$RC"
 rm -rf "$PLANS_HOME"
 
 # ── 5. advisory hook with merged Claude branches ──────────────────────────

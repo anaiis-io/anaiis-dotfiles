@@ -26,34 +26,10 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 DOCTOR="$REPO_DIR/claude/scripts/rules-doctor.sh"
 EMDASH="$(printf '\xe2\x80\x94')"
-
-PASS=0
-FAIL=0
-
-assert() {
-	local name="$1" expected="$2" actual="$3"
-	if [ "$expected" = "$actual" ]; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected: %s\n        actual:   %s\n' \
-			"$name" "$expected" "$actual"
-		FAIL=$((FAIL + 1))
-	fi
-}
-
-assert_contains() {
-	local name="$1" needle="$2" haystack="$3"
-	if printf '%s' "$haystack" | grep -qF -- "$needle"; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected to contain: %s\n' "$name" "$needle"
-		FAIL=$((FAIL + 1))
-	fi
-}
 
 # ── Fixture: throwaway git repo with copies of the files the doctor reads ──
 WORK=$(mktemp -d)
@@ -94,30 +70,30 @@ printf 'untracked\n' >"$SRC/bash/untracked.sh"
 git init -q --template= "$SRC"
 git -C "$SRC" add .gitignore claude/rules/shared.md bash/tracked.sh .github/tracked.yml install.sh
 make_fixture "$SRC" "$WORK/fixture-check"
-assert "0.1 the fixture holds a tracked rule file" yes "$([ -f "$WORK/fixture-check/claude/rules/shared.md" ] && echo yes || echo no)"
-assert "0.2 the fixture lacks an ignored machine-local rule file" no "$([ -e "$WORK/fixture-check/claude/rules/mine.local.md" ] && echo yes || echo no)"
-assert "0.3 the fixture lacks an untracked script" no "$([ -e "$WORK/fixture-check/bash/untracked.sh" ] && echo yes || echo no)"
+assert_eq "0.1 the fixture holds a tracked rule file" yes "$([ -f "$WORK/fixture-check/claude/rules/shared.md" ] && echo yes || echo no)"
+assert_eq "0.2 the fixture lacks an ignored machine-local rule file" no "$([ -e "$WORK/fixture-check/claude/rules/mine.local.md" ] && echo yes || echo no)"
+assert_eq "0.3 the fixture lacks an untracked script" no "$([ -e "$WORK/fixture-check/bash/untracked.sh" ] && echo yes || echo no)"
 
 # ── 1. Doctor passes on green tree, and the context rule file is in place ──
 echo "# 1. Doctor on green tree"
 run_doctor "$WORK/green.out"
-assert "1.1 doctor exits 0 on the green tree" "0" "$?"
+assert_eq "1.1 doctor exits 0 on the green tree" "0" "$?"
 # Check I enforces the configuration homes policy (rules/environment.md). The green tree must pass both parts.
 assert_contains "1.1b the green tree holds no dial key in settings.json (I.1)" "PASS  I.1" "$(cat "$WORK/green.out")"
 assert_contains "1.1c the green tree shares no variable between shared.bash and the env block (I.2)" "PASS  I.2" "$(cat "$WORK/green.out")"
 # D-003: a CLAUDE.md below claude/ hid the root AGENTS.md from sessions that start under claude/.
-assert "1.2 no tracked path ends in CLAUDE.md" 0 "$(git -C "$REPO_DIR" ls-files | grep -c 'CLAUDE\.md$')"
-assert "1.3 context.md is tracked" "claude/rules/context.md" \
+assert_eq "1.2 no tracked path ends in CLAUDE.md" 0 "$(git -C "$REPO_DIR" ls-files | grep -c 'CLAUDE\.md$')"
+assert_eq "1.3 context.md is tracked" "claude/rules/context.md" \
 	"$(git -C "$REPO_DIR" ls-files claude/rules/context.md)"
-assert "1.4 context.md has a description line in its front matter" 1 \
+assert_eq "1.4 context.md has a description line in its front matter" 1 \
 	"$(sed -n '2,6p' "$REPO_DIR/claude/rules/context.md" | grep -c '^description: .')"
-assert "1.5 tools.md tells Claude to check AGENTS.md files" 1 \
+assert_eq "1.5 tools.md tells Claude to check AGENTS.md files" 1 \
 	"$(grep -c '^- Check for project and subdirectory AGENTS\.md files before starting work\.$' "$REPO_DIR/claude/rules/tools.md")"
 # The context rule sends machine-local Claude instructions to claude/rules/<name>.local.md.
 git -C "$REPO_DIR" check-ignore -q claude/rules/x.local.md
-assert "1.6 .gitignore ignores a machine-local rule file" 0 "$?"
+assert_eq "1.6 .gitignore ignores a machine-local rule file" 0 "$?"
 git -C "$REPO_DIR" check-ignore -q claude/rules/context.md
-assert "1.7 .gitignore does not ignore a shared rule file" 1 "$?"
+assert_eq "1.7 .gitignore does not ignore a shared rule file" 1 "$?"
 
 # ── 2. Every drift mutation at once ───────────────────────────────────────
 echo "# 2. Every drift mutation applied at once"
@@ -154,7 +130,7 @@ fi
 run_doctor "$WORK/faults.out"
 RC=$?
 OUT=$(cat "$WORK/faults.out")
-assert "2.1 doctor exits non-zero with every fault present" "1" "$RC"
+assert_eq "2.1 doctor exits non-zero with every fault present" "1" "$RC"
 assert_contains "2.2 doctor names the rule file that lost its description (A.1)" "no description: tools.md" "$OUT"
 assert_contains "2.3 doctor names the rule file with no front matter (A.1)" "no description: no-front-matter.md" "$OUT"
 assert_contains "2.4 doctor names the rule file with an empty description (A.1)" "no description: blank-description.md" "$OUT"
@@ -185,7 +161,7 @@ REPO3="$WORK/repo3"
 make_fixture "$REPO_DIR" "$REPO3"
 printf '\nSee also: `rules/behavioral.md` rule 99 (does not exist).\n' >>"$REPO3/claude/rules/git.md"
 RULES_DOCTOR_REPO_DIR="$REPO3" bash "$DOCTOR" >"$WORK/dangling.out" 2>&1
-assert "3.1 doctor exits non-zero on a dangling rule reference" "1" "$?"
+assert_eq "3.1 doctor exits non-zero on a dangling rule reference" "1" "$?"
 OUT3=$(cat "$WORK/dangling.out")
 assert_contains "3.2 doctor names the check (C.4)" "C.4 behavioral.md rule references" "$OUT3"
 assert_contains "3.3 doctor names the file and the missing rule" "git.md:rule-99" "$OUT3"
@@ -198,7 +174,7 @@ mkdir -p "$REPO4"
 cp -RP "$REPO_DIR/claude" "$REPO4/claude"
 # The ceiling stops git from finding a repo in a parent folder of the fixture.
 GIT_CEILING_DIRECTORIES="$WORK" RULES_DOCTOR_REPO_DIR="$REPO4" bash "$DOCTOR" >"$WORK/nogit.out" 2>&1
-assert "4.1 doctor exits non-zero when it cannot list tracked files" "1" "$?"
+assert_eq "4.1 doctor exits non-zero when it cannot list tracked files" "1" "$?"
 assert_contains "4.2 doctor names the prerequisite failure (F.*)" "F.* prerequisites" "$(cat "$WORK/nogit.out")"
 
 # ── 5. Configuration homes (check I) ──────────────────────────────────────
@@ -214,7 +190,7 @@ if [ "$HAVE_JQ" -eq 1 ]; then
 	jq '.model = "opus" | .modelSettings = {"opus": {"effortLevel": "high"}} | .env.CLAUDE_CODE_EFFORT_LEVEL = "high"' \
 		"$REPO5/claude/settings.json" >"$WORK/s5.json" && mv "$WORK/s5.json" "$REPO5/claude/settings.json"
 	RULES_DOCTOR_REPO_DIR="$REPO5" bash "$DOCTOR" >"$WORK/homes.out" 2>&1
-	assert "5.1 doctor exits non-zero on a dial key and a shared variable" "1" "$?"
+	assert_eq "5.1 doctor exits non-zero on a dial key and a shared variable" "1" "$?"
 	OUT5=$(cat "$WORK/homes.out")
 	assert_contains "5.2 doctor names the dial key model (I.1)" "settings.json holds the dial key model" "$OUT5"
 	assert_contains "5.3 doctor names the dial key modelSettings (I.1)" "settings.json holds the dial key modelSettings" "$OUT5"
@@ -226,7 +202,7 @@ if [ "$HAVE_JQ" -eq 1 ]; then
 	jq '.env.CLAUDE_CODE_SHELL = "/opt/homebrew/bin/bash"' "$REPO6/claude/settings.json" >"$WORK/s6.json" \
 		&& mv "$WORK/s6.json" "$REPO6/claude/settings.json"
 	RULES_DOCTOR_REPO_DIR="$REPO6" bash "$DOCTOR" >"$WORK/pin.out" 2>&1
-	assert "5.5 doctor exits 0 when the env block holds a name that shared.bash does not set" "0" "$?"
+	assert_eq "5.5 doctor exits 0 when the env block holds a name that shared.bash does not set" "0" "$?"
 	assert_contains "5.6 doctor passes I.2 for that name" "PASS  I.2" "$(cat "$WORK/pin.out")"
 else
 	echo "  SKIP  5.1-5.6 jq not available"
@@ -251,7 +227,7 @@ for src in $(sed -n 's/^symlink "\$CANONICAL\/\([^"]*\)".*/\1/p' "$REPO_DIR/inst
 	done
 	[ "$named" = yes ] || MISSED="$MISSED $src"
 done
-assert "6.1 criterion 1 names every path that install.sh links" "" "${MISSED# }"
+assert_eq "6.1 criterion 1 names every path that install.sh links" "" "${MISSED# }"
 
 # ── 7. The dotfiles set no git identity ──────────────────────────────────
 # Why: a settings env value overwrites the same variable in every session, so a GIT_AUTHOR_* or
@@ -260,13 +236,13 @@ assert "6.1 criterion 1 names every path that install.sh links" "" "${MISSED# }"
 # The phrases come from the docs that said so before the keys went away.
 echo "# 7. No git identity in the env block"
 if [ "$HAVE_JQ" -eq 1 ]; then
-	assert "7.1 the env block holds no GIT_AUTHOR_* or GIT_COMMITTER_* key" "" \
+	assert_eq "7.1 the env block holds no GIT_AUTHOR_* or GIT_COMMITTER_* key" "" \
 		"$(jq -r '.env // {} | keys[] | select(startswith("GIT_AUTHOR_") or startswith("GIT_COMMITTER_"))' \
 			"$REPO_DIR/claude/settings.json" | tr '\n' ' ')"
 else
 	echo "  SKIP  7.1 jq not available"
 fi
-assert "7.2 no tracked doc says the env block sets the git identity" "" \
+assert_eq "7.2 no tracked doc says the env block sets the git identity" "" \
 	"$(git -C "$REPO_DIR" grep -l -F -e 'shell pin, git identity' -e 'Bash tool and of the hooks, git identity' -e 'These variables set the git author' \
 		-e 'Git author identity is set via' -e 'commit authorship is set via env vars' \
 		-- ':(exclude)tests/test-rules-integrity.sh' | tr '\n' ' ')"
@@ -276,9 +252,9 @@ assert "7.2 no tracked doc says the env block sets the git identity" "" \
 # claude/memory/ would publish the notes of one profile in the public repo. The .gitignore entry keeps
 # a copy that a profile places there out of git.
 echo "# 8. No tracked global memory"
-assert "8.1 no tracked path starts with claude/memory/" "" \
+assert_eq "8.1 no tracked path starts with claude/memory/" "" \
 	"$(git -C "$REPO_DIR" ls-files -- claude/memory | tr '\n' ' ')"
-assert "8.2 .gitignore ignores claude/memory/" yes \
+assert_eq "8.2 .gitignore ignores claude/memory/" yes \
 	"$(git -C "$REPO_DIR" check-ignore -q claude/memory/probe.md && echo yes || echo no)"
 
 # ── Summary ───────────────────────────────────────────────────────────────

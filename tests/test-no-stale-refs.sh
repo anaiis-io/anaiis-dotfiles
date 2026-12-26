@@ -21,21 +21,8 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-
-PASS=0
-FAIL=0
-
-assert() {
-	local name="$1" expected="$2" actual="$3"
-	if [ "$expected" = "$actual" ]; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected: %s\n        actual:   %s\n' \
-			"$name" "${expected:-<none>}" "${actual:-<none>}"
-		FAIL=$((FAIL + 1))
-	fi
-}
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 
 # One token per line. Plain text, not a regular expression.
 DEAD_TOKENS='install-graphify
@@ -97,11 +84,11 @@ printf 'clean line\n' >"$FIX/clean.sh"
 mkdir -p "$FIX/tests"
 printf 'see vendor/graphify\n' >"$FIX/tests/test-no-stale-refs.sh"
 git -C "$FIX" add install.sh clean.sh tests/test-no-stale-refs.sh
-assert "0.1 scanner flags a token in a tracked file" "install.sh: install-graphify" "$(stale_hits "$FIX")"
+assert_eq "0.1 scanner flags a token in a tracked file" "install.sh: install-graphify" "$(stale_hits "$FIX")"
 git -C "$FIX" rm -q -f --cached install.sh
-assert "0.2 scanner passes when only a clean file and an exempt file remain" "" "$(stale_hits "$FIX")"
+assert_eq "0.2 scanner passes when only a clean file and an exempt file remain" "" "$(stale_hits "$FIX")"
 printf 'git submodule update --init vendor/graphify\n' >"$FIX/clean.sh"
-assert "0.3 scanner reports each token on a line separately" \
+assert_eq "0.3 scanner reports each token on a line separately" \
 	"clean.sh: vendor/graphify
 clean.sh: submodule update --init" "$(stale_hits "$FIX")"
 # An exemption names one file and one token. The same token in another file, and another token in
@@ -112,10 +99,10 @@ git init -q --template= "$FIX2"
 printf 'rm /home/u/.claude/CLAUDE.md\n' >"$FIX2/install.sh"
 printf 'rm /home/u/.claude/CLAUDE.md\n' >"$FIX2/other.sh"
 git -C "$FIX2" add install.sh other.sh
-assert "0.4 an exempt pair is quiet and the same token in another file is flagged" \
+assert_eq "0.4 an exempt pair is quiet and the same token in another file is flagged" \
 	"other.sh: claude/CLAUDE.md" "$(stale_hits "$FIX2")"
 printf 'bash install-graphify.sh\nsee ~/.claude/CLAUDE.md\n' >>"$FIX2/install.sh"
-assert "0.5 an exemption does not cover another token in the same file" \
+assert_eq "0.5 an exemption does not cover another token in the same file" \
 	"install.sh: install-graphify
 install.sh: ~/.claude/CLAUDE.md
 other.sh: claude/CLAUDE.md" "$(stale_hits "$FIX2")"
@@ -126,7 +113,7 @@ git init -q --template= "$FIX3"
 printf 'see vendor/graphify\n' >"$FIX3/README.md"
 printf 'bash install-graphify.sh\n' >"$FIX3/AGENTS.md"
 git -C "$FIX3" add README.md AGENTS.md
-assert "0.6 README.md and AGENTS.md are not exempt" \
+assert_eq "0.6 README.md and AGENTS.md are not exempt" \
 	"AGENTS.md: install-graphify
 README.md: vendor/graphify" "$(stale_hits "$FIX3")"
 
@@ -140,33 +127,33 @@ printf 'x\n' >"$FIX4/tests/t.sh"
 printf 'x\n' >"$FIX4/bin/c"
 git -C "$FIX4" add claude/hooks/a.sh tests/t.sh bin/c
 printf 'file `claude/hooks/a.sh`, folder `claude/hooks/`, file `tests/t.sh`, file `bin/c`\n' >"$FIX4/ok.md"
-assert "0.7 a tracked file and a folder with a tracked file pass" "" "$(doc_path_misses "$FIX4" "$FIX4/ok.md")"
+assert_eq "0.7 a tracked file and a folder with a tracked file pass" "" "$(doc_path_misses "$FIX4" "$FIX4/ok.md")"
 printf 'gone `claude/scripts/nope.sh` and `tests/also-missing.sh` and `bash/none.bash`, here `tests/t.sh`\n' >"$FIX4/bad.md"
-assert "0.8 each repo path with no tracked file is reported once" \
+assert_eq "0.8 each repo path with no tracked file is reported once" \
 	"bash/none.bash
 claude/scripts/nope.sh
 tests/also-missing.sh" "$(doc_path_misses "$FIX4" "$FIX4/bad.md")"
 printf 'pattern `claude/rules/<name>.md` and `claude/rules/*.local.md`, other root `evals/missing.sh`, command `bash claude/missing.sh`, home `~/.claude/missing.sh`\n' >"$FIX4/skip.md"
-assert "0.9 a pattern, a command, and a path with another root are skipped" "" "$(doc_path_misses "$FIX4" "$FIX4/skip.md")"
+assert_eq "0.9 a pattern, a command, and a path with another root are skipped" "" "$(doc_path_misses "$FIX4" "$FIX4/skip.md")"
 printf 'x\n' >"$FIX4/claude/untracked.sh"
 printf 'disk only `claude/untracked.sh`\n' >"$FIX4/disk.md"
-assert "0.10 a file on disk that git does not track is reported" "claude/untracked.sh" "$(doc_path_misses "$FIX4" "$FIX4/disk.md")"
+assert_eq "0.10 a file on disk that git does not track is reported" "claude/untracked.sh" "$(doc_path_misses "$FIX4" "$FIX4/disk.md")"
 
 # ── 1. The graphify step is gone ───────────────────────────────────────────
 echo "# 1. The graphify step is gone"
-assert "1.1 .gitmodules is not tracked" "" "$(git -C "$REPO_DIR" ls-files .gitmodules)"
-assert "1.2 install-graphify.sh is not tracked" "" "$(git -C "$REPO_DIR" ls-files claude/scripts/install-graphify.sh)"
-assert "1.3 install.sh does not name graphify" 0 "$(grep -ci graphify "$REPO_DIR/install.sh")"
-assert "1.4 .gitignore does not name graphify" 0 "$(grep -ci graphify "$REPO_DIR/.gitignore")"
+assert_eq "1.1 .gitmodules is not tracked" "" "$(git -C "$REPO_DIR" ls-files .gitmodules)"
+assert_eq "1.2 install-graphify.sh is not tracked" "" "$(git -C "$REPO_DIR" ls-files claude/scripts/install-graphify.sh)"
+assert_eq "1.3 install.sh does not name graphify" 0 "$(grep -ci graphify "$REPO_DIR/install.sh")"
+assert_eq "1.4 .gitignore does not name graphify" 0 "$(grep -ci graphify "$REPO_DIR/.gitignore")"
 
 # ── 2. No tracked file names a dead token ──────────────────────────────────
 echo "# 2. No tracked file names a dead token"
-assert "2.1 no tracked file holds a dead token" "" "$(stale_hits "$REPO_DIR")"
+assert_eq "2.1 no tracked file holds a dead token" "" "$(stale_hits "$REPO_DIR")"
 
 # ── 3. The two docs name only paths that the repo tracks ───────────────────
 echo "# 3. README.md and AGENTS.md name only tracked repo paths"
-assert "3.1 README.md names only tracked paths" "" "$(doc_path_misses "$REPO_DIR" "$REPO_DIR/README.md")"
-assert "3.2 AGENTS.md names only tracked paths" "" "$(doc_path_misses "$REPO_DIR" "$REPO_DIR/AGENTS.md")"
+assert_eq "3.1 README.md names only tracked paths" "" "$(doc_path_misses "$REPO_DIR" "$REPO_DIR/README.md")"
+assert_eq "3.2 AGENTS.md names only tracked paths" "" "$(doc_path_misses "$REPO_DIR" "$REPO_DIR/AGENTS.md")"
 
 printf '\ntest-no-stale-refs: %s passed, %s failed\n' "$PASS" "$FAIL"
 [ "$FAIL" -eq 0 ]

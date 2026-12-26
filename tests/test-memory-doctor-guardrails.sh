@@ -28,43 +28,9 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 DOCTOR="$REPO_DIR/claude/scripts/memory-doctor.sh"
-
-PASS=0
-FAIL=0
-
-assert() {
-	local name="$1" expected="$2" actual="$3"
-	if [ "$expected" = "$actual" ]; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected: %s\n        actual:   %s\n' "$name" "$expected" "$actual"
-		FAIL=$((FAIL + 1))
-	fi
-}
-
-assert_contains() {
-	local name="$1" needle="$2" haystack="$3"
-	if printf '%s' "$haystack" | grep -qF -- "$needle"; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected to contain: %s\n' "$name" "$needle"
-		FAIL=$((FAIL + 1))
-	fi
-}
-
-assert_not_contains() {
-	local name="$1" needle="$2" haystack="$3"
-	if printf '%s' "$haystack" | grep -qF -- "$needle"; then
-		printf '  FAIL  %s\n        expected NOT to contain: %s\n' "$name" "$needle"
-		FAIL=$((FAIL + 1))
-	else
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	fi
-}
 
 # ── Fixture: throwaway repo copy + throwaway HOME ──────────────────────────
 # Resolve the fixture root with pwd -P once, so every path below is in
@@ -109,8 +75,8 @@ run_doctor() {
 # ── 0. Doctor passes on the green tree ────────────────────────────────────
 echo "# 0. Doctor on green tree"
 run_doctor "$OUT_DIR/green.out"
-assert "0.1 doctor exits 0 on green tree" "0" "$?"
-assert "0.2 the global tier is a real folder, not a link" "yes" \
+assert_eq "0.1 doctor exits 0 on green tree" "0" "$?"
+assert_eq "0.2 the global tier is a real folder, not a link" "yes" \
 	"$([ -d "$GLOBAL_DIR" ] && [ ! -L "$GLOBAL_DIR" ] && echo yes || echo no)"
 assert_contains "0.3 A.1 passes for a real folder" "  PASS  A.1 " "$(cat "$OUT_DIR/green.out")"
 # A profile that has not run install.sh yet still has a link. A.1 accepts a
@@ -118,7 +84,7 @@ assert_contains "0.3 A.1 passes for a real folder" "  PASS  A.1 " "$(cat "$OUT_D
 mv "$GLOBAL_DIR" "$WORK/linked-memory"
 ln -s "$WORK/linked-memory" "$GLOBAL_DIR"
 run_doctor "$OUT_DIR/link.out"
-assert "0.4 doctor exits 0 when the global tier is a link" "0" "$?"
+assert_eq "0.4 doctor exits 0 when the global tier is a link" "0" "$?"
 assert_contains "0.5 A.1 passes for a link" "  PASS  A.1 " "$(cat "$OUT_DIR/link.out")"
 make_global
 
@@ -158,7 +124,7 @@ printf 'unmigrated stub' >"$T1_MEM/user_pending_fixture.md"
 run_doctor "$OUT_DIR/faults.out"
 RC=$?
 OUT=$(cat "$OUT_DIR/faults.out")
-assert "1.1 doctor exits non-zero with every fault present" "1" "$RC"
+assert_eq "1.1 doctor exits non-zero with every fault present" "1" "$RC"
 if [ -n "$GLOBAL_BASENAME" ]; then
 	assert_contains "1.2 doctor names the collision check (I.1)" "I.1 cross-tier collision" "$OUT"
 else

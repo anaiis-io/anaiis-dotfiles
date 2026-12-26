@@ -11,29 +11,9 @@
 set -euo pipefail
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 HOOK="$REPO_DIR/claude/hooks/context-watch.sh"
-
-PASS=0
-FAIL=0
-
-pass() {
-	echo "  PASS  $1"
-	PASS=$((PASS + 1))
-}
-fail() {
-	echo "  FAIL  $1"
-	FAIL=$((FAIL + 1))
-}
-
-assert_empty() {
-	local label="$1" value="$2"
-	[ -z "$value" ] && pass "$label" || fail "$label (expected empty, got: ${value:0:120})"
-}
-
-assert_contains() {
-	local label="$1" haystack="$2" needle="$3"
-	printf '%s' "$haystack" | grep -qF "$needle" && pass "$label" || fail "$label (missing: $needle)"
-}
 
 if [ ! -f "$HOOK" ]; then
 	echo "  FAIL  hook not found at $HOOK"
@@ -62,7 +42,7 @@ echo "54" >"$T1_PCT"
 
 T1_RESULT=$(make_input "$T1_SID" | bash "$HOOK" 2>/dev/null)
 rm -f "$T1_PCT" "$T1_FLAG"
-assert_empty "T1: 54% emits nothing" "$T1_RESULT"
+assert_eq "T1: 54% emits nothing" "" "$T1_RESULT"
 
 # ---- T2: at 55% emits the directive once ------------------------------------
 
@@ -77,11 +57,11 @@ echo "55" >"$T2_PCT"
 
 T2_RESULT1=$(make_input "$T2_SID" | bash "$HOOK" 2>/dev/null)
 T2_CTX=$(printf '%s' "$T2_RESULT1" | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null)
-assert_contains "T2a: directive mentions /compact" "$T2_CTX" "/compact"
+assert_contains "T2a: directive mentions /compact" "/compact" "$T2_CTX"
 
 T2_RESULT2=$(make_input "$T2_SID" | bash "$HOOK" 2>/dev/null)
 rm -f "$T2_PCT" "$T2_FLAG"
-assert_empty "T2b: second call in same session emits nothing (one-shot)" "$T2_RESULT2"
+assert_eq "T2b: second call in same session emits nothing (one-shot)" "" "$T2_RESULT2"
 
 # ---- T3: above 60% also emits ------------------------------------------------
 
@@ -97,7 +77,7 @@ echo "75" >"$T3_PCT"
 T3_RESULT=$(make_input "$T3_SID" | bash "$HOOK" 2>/dev/null)
 rm -f "$T3_PCT" "$T3_FLAG"
 T3_CTX=$(printf '%s' "$T3_RESULT" | jq -r '.hookSpecificOutput.additionalContext // ""' 2>/dev/null)
-assert_contains "T3: 75% emits a directive" "$T3_CTX" "/compact"
+assert_contains "T3: 75% emits a directive" "/compact" "$T3_CTX"
 
 # ---- Summary ----------------------------------------------------------------
 

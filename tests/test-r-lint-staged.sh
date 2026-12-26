@@ -10,20 +10,9 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 SCRIPT="$REPO_DIR/claude/scripts/r-lint-staged.sh"
-
-PASS=0
-FAIL=0
-
-pass() {
-	printf '  PASS  %s\n' "$1"
-	PASS=$((PASS + 1))
-}
-
-fail() {
-	printf '  FAIL  %s\n' "$1"
-	FAIL=$((FAIL + 1))
-}
 
 # ── 2. SKIP_R_LINT bypass ─────────────────────────────────────────────────────
 

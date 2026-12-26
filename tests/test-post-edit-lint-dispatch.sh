@@ -9,11 +9,11 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 HOOK="$REPO_DIR/claude/hooks/post-edit-lint.sh"
 FIXTURES="$REPO_DIR/tests/fixtures/post-edit-lint"
 
-PASS=0
-FAIL=0
 TMPDIR_WORK=""
 
 cleanup() {
@@ -23,52 +23,9 @@ trap cleanup EXIT
 
 TMPDIR_WORK=$(mktemp -d)
 
-assert_exit() {
-	local name="$1" expected="$2" actual="$3"
-	if [ "$expected" = "$actual" ]; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected exit=%s, got %s\n' \
-			"$name" "$expected" "$actual"
-		FAIL=$((FAIL + 1))
-	fi
-}
-
-assert_contains() {
-	local name="$1" needle="$2" haystack="$3"
-	if printf '%s' "$haystack" | grep -qF -- "$needle"; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected to contain: %s\n        actual:   %s\n' \
-			"$name" "$needle" "$haystack"
-		FAIL=$((FAIL + 1))
-	fi
-}
-
-assert_not_contains() {
-	local name="$1" needle="$2" haystack="$3"
-	if ! printf '%s' "$haystack" | grep -qF -- "$needle"; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected NOT to contain: %s\n        actual:   %s\n' \
-			"$name" "$needle" "$haystack"
-		FAIL=$((FAIL + 1))
-	fi
-}
-
+# assert_files_equal <name> <expected-file> <actual-file>
 assert_files_equal() {
-	local name="$1" expected="$2" actual="$3"
-	if diff -q "$expected" "$actual" &>/dev/null; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n' "$name"
-		diff "$expected" "$actual" | head -10 | sed 's/^/        /'
-		FAIL=$((FAIL + 1))
-	fi
+	assert_eq "$1" "" "$(diff "$2" "$3" 2>&1 | head -10)"
 }
 
 run_hook() {
@@ -88,7 +45,7 @@ for ext in json sql sh py R; do
 	cp "$FIXTURES/messy.json.in" "$tmp" 2>/dev/null || touch "$tmp"
 	json="{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$tmp\"}}"
 	stderr=$(run_hook "$json" 2>&1)
-	assert_exit "2.1 exit=0 for .$ext" "0" "$?"
+	assert_eq "2.1 exit=0 for .$ext" "0" "$?"
 done
 
 # ── 3. No-op for unknown extension ───────────────────────────────────────────
@@ -97,7 +54,7 @@ tmp="$TMPDIR_WORK/test.xyz"
 touch "$tmp"
 json="{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$tmp\"}}"
 stderr=$(run_hook "$json" 2>&1)
-assert_exit "3.1 exit=0 for .xyz" "0" "$?"
+assert_eq "3.1 exit=0 for .xyz" "0" "$?"
 assert_not_contains "3.2 no [lint] marker for .xyz" "[lint]" "$stderr"
 
 # ── 5. JSON auto-fix ─────────────────────────────────────────────────────────
@@ -168,7 +125,7 @@ json="{\"tool_name\":\"Write\",\"tool_input\":{\"file_path\":\"$tmp\"}}"
 FAKE_HOME=$(mktemp -d "$TMPDIR_WORK/fakehome.XXXXXX")
 SAFE_PATH="/usr/bin:/bin:/opt/homebrew/bin"
 stderr=$(HOME="$FAKE_HOME" PATH="$SAFE_PATH" run_hook "$json" 2>&1)
-assert_exit "9.1 exit=0 when sqlfmt missing" "0" "$?"
+assert_eq "9.1 exit=0 when sqlfmt missing" "0" "$?"
 assert_contains "9.2 prints not found notice" "not found" "$stderr"
 
 # ── 10. sqlfmt config comes from the file's own project ──────────────────────
@@ -183,7 +140,7 @@ assert_layout() {
 	local name="$1" expected="$2" file="$3" lines actual
 	lines=$(wc -l <"$file" | tr -d ' ')
 	if [ "$lines" -gt 1 ]; then actual=multi; else actual=single; fi
-	assert_exit "$name" "$expected" "$actual"
+	assert_eq "$name" "$expected" "$actual"
 }
 
 if [[ -n "$SQLFMT" ]]; then

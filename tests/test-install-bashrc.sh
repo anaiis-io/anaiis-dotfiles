@@ -20,37 +20,17 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 INSTALL="${INSTALL_SH:-$REPO_DIR/install.sh}" # INSTALL_SH points the suite at a scratch copy (fail-to-fail check)
-
-PASS=0
-FAIL=0
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
 
-assert_eq() {
-	local name="$1" expected="$2" actual="$3"
-	if [ "$expected" = "$actual" ]; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected: %s\n        got:      %s\n' \
-			"$name" "$expected" "$actual"
-		FAIL=$((FAIL + 1))
-	fi
-}
-
+# assert_syntax_ok <name> <file>
 assert_syntax_ok() {
-	local name="$1" file="$2"
-	if bash -n "$file" 2>/dev/null; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s (bash -n failed)\n' "$name"
-		bash -n "$file" 2>&1 | sed 's/^/        /'
-		FAIL=$((FAIL + 1))
-	fi
+	assert_eq "$1" "" "$(bash -n "$2" 2>&1)"
 }
 
 # Run the installer's shell-config phase with HOME pointed at the directory

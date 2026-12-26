@@ -20,13 +20,12 @@
 set -u
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 DOCTOR="${DOCTOR:-$REPO_DIR/claude/scripts/bootstrap-doctor.sh}"
 
 # Check 9 runs `git config --global`. These variables would make git read another file than $HOME/.gitconfig.
 unset GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_NOSYSTEM GIT_CONFIG_COUNT XDG_CONFIG_HOME 2>/dev/null || true
-
-PASS=0
-FAIL=0
 
 # The approved bash majors are the one line APPROVED_BASH_MAJORS in the doctor. The stub bash prints the
 # first approved major by default, and the wrong-major cases use one below and one above the list. An
@@ -43,17 +42,6 @@ for m in $APPROVED; do
 	}
 	HIGH=$((m + 1))
 done
-
-assert_eq() {
-	local name="$1" expected="$2" actual="$3"
-	if [ "$expected" = "$actual" ]; then
-		printf '  PASS  %s\n' "$name"
-		PASS=$((PASS + 1))
-	else
-		printf '  FAIL  %s\n        expected: %s\n        got:      %s\n' "$name" "$expected" "$actual"
-		FAIL=$((FAIL + 1))
-	fi
-}
 
 TMPD="$(mktemp -d "${TMPDIR:-/tmp}/test-bootstrap-doctor.XXXXXX")"
 trap 'rm -rf "$TMPD"' EXIT

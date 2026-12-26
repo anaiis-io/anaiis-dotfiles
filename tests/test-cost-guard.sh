@@ -14,20 +14,9 @@ set -u
 unset COST_GUARD_GP_LIMIT
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=tests/lib/assert.sh
+. "$REPO_DIR/tests/lib/assert.sh"
 HOOK="$REPO_DIR/claude/hooks/cost-guard.sh"
-
-PASS=0
-FAIL=0
-
-pass() {
-	printf '  PASS  %s\n' "$1"
-	PASS=$((PASS + 1))
-}
-
-fail() {
-	printf '  FAIL  %s\n' "$1"
-	FAIL=$((FAIL + 1))
-}
 
 assert_exit() {
 	local label="$1" want="$2" json="$3"
