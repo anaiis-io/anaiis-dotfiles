@@ -215,7 +215,9 @@ compare() {
 	[ "$(tail -n 1 <<<"$out"), exit $rc" = "doctor: $missing missing, exit $((missing > 0))" ] || echo "summary: $(tail -n 1 <<<"$out"), exit $rc"
 	count="$(grep -c . <<<"$out")"
 	[ "$count" -eq "$HEALTHY_COUNT" ] || echo "$((count - HEALTHY_COUNT)) lines"
-	[ -z "$(find "$H" "$H.repo" -newer "$H.before")" ] || echo "the HOME changed"
+	sort <<<"$out" | uniq -d | sed 's/^/twice: /'
+	# -newercm: the change time also moves for a chmod
+	[ -z "$(find "$H" "$H.repo" -newercm "$H.before")" ] || echo "the HOME changed"
 }
 
 # row <name> <setup> [the lines that differ]
