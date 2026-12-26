@@ -43,8 +43,10 @@ trap 'rm -rf "$WORK"' EXIT
 . "$REPO_DIR/tests/lib/fresh-home.sh"
 HOME="$(TMPDIR="$WORK" fresh_home_new "$REPO_DIR")"
 if [ -n "${CHECK:-}" ]; then # a copy of the check with a planted fault
-	rm "$HOME/.claude/scripts"
-	ln -s "$(dirname "$CHECK")" "$HOME/.claude/scripts"
+	rm "$HOME/.claude/scripts" && mkdir "$HOME/.claude/scripts"
+	ln -s "$REPO_DIR"/claude/scripts/* "$HOME/.claude/scripts/"
+	rm "$HOME/.claude/scripts/noreply-email-check.sh"
+	cp "$CHECK" "$HOME/.claude/scripts/noreply-email-check.sh" || exit 1 # a copy, so it finds its neighbors here
 fi
 export HOME
 
