@@ -87,7 +87,7 @@ A `SessionStart` hook delivers the global folder to Claude. Claude Code loads th
 ## Contribute
 
 1. Make a worktree under `tmp/worktrees/<id>`. The `~/.claude` links point at the main checkout, so a change reaches the live config only after it merges.
-2. Write the test first. Run `bash tests/run-all.sh`. The `pre-push` hook and CI run the same command.
+2. Write the test first. A suite sources `tests/lib/assert.sh` and ends with `summary`. Run `bash tests/run-all.sh`. The `pre-push` hook and CI run the same command.
 3. Name the commit `<type>(<scope>): <description>`. The `commit-msg` hook checks it. `claude/rules/git.md` holds the rubric.
 4. Open a pull request. `main` needs a pull request and a passing `tests` check.
 
