@@ -31,15 +31,18 @@ export const REVIEW = join(DIR, 'module-review.js')
 export function versionOf(dir = DIR) {
   const files = ['module-run.js', 'module-review.js', ...readdirSync(join(dir, 'lib')).filter((x) => /^[^.].*\.(mjs|sh|json)$/.test(x)).sort().map((x) => 'lib/' + x)]
   const h = createHash('sha256')
-  for (const f of files) h.update(f + '\0').update(readFileSync(join(dir, f))).update('\0')
+  // A file that an update removed is a change like any other: the step that just ended must still be recorded.
+  const text = (f) => { try { return readFileSync(join(dir, f), 'utf8') } catch { return null } }
+  for (const f of files) h.update(f + '\0').update(text(f) ?? 'missing').update('\0')
   // A git hook sets GIT_DIR, and git prefers it to the folder.
   const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')))
   const git = (...x) => { try { return execFileSync('git', ['-C', dir, ...x], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return null } }
   const commit = git('log', '-1', '--format=%h', '--', '.') || 'no commit'
-  return { hash: h.digest('hex').slice(0, 12), commit: commit + (git('status', '--porcelain', '--', '.') ? ' with uncommitted changes' : ''), self: readFileSync(join(dir, 'module-run.js'), 'utf8').match(/^const SELF = '([0-9a-f]{8})'$/m)?.[1] }
+  return { hash: h.digest('hex').slice(0, 12), commit: commit + (git('status', '--porcelain', '--', '.') ? ' with uncommitted changes' : ''), missing: files.find((f) => text(f) === null), self: text('module-run.js')?.match(/^const SELF = '([0-9a-f]{8})'$/m)?.[1] }
 }
 // Why this run must not go on, or null. started: the version in the state file. now: the version on disk.
 export function drift(started, now, self) {
+  if (now.missing) return 'the workflow file ' + now.missing + ' is missing in ~/.claude/workflows'
   if (self && self !== now.self) return 'this session holds another version of module-run.js than ~/.claude/workflows; start the run again in a new session'
   if (started && started.hash !== now.hash) return `the workflow changed since this run started (${started.commit}, ${started.hash}; now ${now.commit}, ${now.hash}); put the old version back, or go on with the new one: approve ["update"]`
   return null
@@ -515,18 +518,20 @@ function cli(argv, held = {}) {
   }
   // Records open gates and skipped steps, then returns the first step that needs work.
   const advance = (dry) => {
-    // The step that just ended is recorded; no further step starts on another version.
-    const why = drift(st.workflow, version, a.self)
-    if (why) return { status: 'failed', evidence: why }
+    // The step that just ended is recorded; no further step starts on another version. The files are read again here, after
+    // the facts: they can change while the core waits for the network.
+    const stop = () => { const evidence = drift(st.workflow, versionOf(), a.self); return evidence && { status: 'failed', evidence } }
     if (dry) {
       const out = []
-      const f = gatherFacts(a, st, ex, read)
+      const f = gatherFacts(a, st, ex, read), stopped = stop()
+      if (stopped) return stopped
       for (const s of steps(a)) if (st.steps[s.id]?.status !== 'done') out.push(view(s, 'run', a))
       return { status: 'dry', base: a.base, head: f.head, remaining: out }
     }
     for (;;) {
       const f = gatherFacts(a, st, ex, read)
-      const n = next(st, f, a)
+      const n = next(st, f, a), stopped = stop()
+      if (stopped) return stopped
       if (n.status !== 'auto') return { ...n, step: n.step && view(n.step, n.action, a, f) }
       mark(st, n.step.id, f, a, { rc: 0, at: now(), evidence: n.evidence, skipped: n.skipped, seeded: true })
       save()

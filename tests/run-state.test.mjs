@@ -792,3 +792,34 @@ test('version: a session with an old copy of module-run.js is refused, and it wr
   assert.equal(readFileSync(join(repo, paths(A()).state), 'utf8'), kept, 'planted: an old session accepts an update')
   assert.equal(drift({ hash: 'a' }, { hash: 'a', self }, undefined), null, 'a call by hand gives no id')
 })
+
+test('version: a file that an update removes stops the run too, and the step that ended is recorded', (t) => {
+  const { wf, repo } = copyOf(t), file = join(repo, paths(A()).state), a = A({ main: repo, base: undefined })
+  const cli = (...x) => { const r = spawnSync('node', [join(wf, 'lib/run-state.mjs'), ...x, ...flags(a).split(' ')], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout) }
+  cli('next')
+  execFileSync('git', ['-C', repo, 'branch', a.branch])
+  rmSync(join(wf, 'module-review.js'))
+  const ended = cli('mark', '--step', 'setup', '--rc', '0')
+  assert.deepEqual([ended.marked.status, ended.next.status], ['done', 'failed'], 'planted: the core throws and the step is lost')
+  assert.match(ended.next.evidence, /module-review\.js is missing/)
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).steps.setup.status, 'done')
+  rmSync(file)
+  assert.equal(cli('next').status, 'failed')
+  assert.ok(!existsSync(file), 'planted: a run starts with a file missing')
+})
+
+test('version: a change while the core collects the facts is seen before the next step', (t) => {
+  const { wf, repo } = copyOf(t), a = A({ main: repo, base: undefined }), bin = join(dirname(wf), 'bin'), flag = join(dirname(wf), 'flag')
+  // A git that changes gate.sh once, in the middle of a call of the core.
+  mkdirSync(bin)
+  const real = execFileSync('bash', ['-c', 'command -v git'], { encoding: 'utf8' }).trim()
+  writeFileSync(join(bin, 'git'), `#!/bin/sh\ncase "$*" in "merge-base --is-ancestor"*) [ -e "${flag}" ] && rm "${flag}" && echo "# new" >> "${wf}/lib/gate.sh" ;; esac\nexec "${real}" "$@"\n`, { mode: 0o755 })
+  const cli = (...x) => JSON.parse(spawnSync('node', [join(wf, 'lib/run-state.mjs'), ...x, ...flags(a).split(' ')], { encoding: 'utf8', env: { ...process.env, PATH: bin + ':' + process.env.PATH } }).stdout)
+  cli('next')
+  execFileSync('git', ['-C', repo, 'branch', a.branch])
+  assert.equal(cli('mark', '--step', 'setup', '--rc', '0').next.step.id, 'brief', 'no change, no stop')
+  writeFileSync(flag, '')
+  const n = cli('next')
+  assert.ok(!existsSync(flag), 'the change happened during the call')
+  assert.equal(n.status, 'failed', 'planted: the step starts on files that changed after the check')
+})

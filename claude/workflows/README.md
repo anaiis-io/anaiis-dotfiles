@@ -29,7 +29,7 @@ Ask Claude: "Run module-run for ABC-12". Claude starts the workflow with these a
 
 A run keeps the version of the workflow that it started with. The version is a hash of the files that run, so an edit with no commit counts too.
 
-- When the files change during a run, the step in progress ends and is recorded. Then the run stops, before the next step.
+- When a file changes or goes away during a run, the step in progress ends and is recorded. Then the run stops, before the next step.
 - To go on with the new version, start the run again with `approve: ["update"]`, or `["merge", "update"]` at the merge. To go on with the old version, put the old files back and start the run again.
 - A Claude session keeps `module-run.js` in memory. After an update, start a new session; an old one is refused.
 - The first line of `run.md` names the commit and the hash. Each accepted update adds a line.
