@@ -14,7 +14,8 @@
 // module-run.js can tell an output that an agent changed.
 // Exit 0 ok, 1 a failed command, 2 a bad argument or a state file that does not parse or is newer.
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync, appendFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, writeFileSync, appendFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -23,7 +24,29 @@ export const STATE_VERSION = 4
 // ~/.claude/workflows links to the dotfiles. The shell of each command expands the ~.
 export const LIB = '~/.claude/workflows/lib'
 export const CORE = 'node ' + LIB + '/run-state.mjs'
-export const REVIEW = join(dirname(dirname(realpathSync(fileURLToPath(import.meta.url)))), 'module-review.js')
+const DIR = dirname(dirname(realpathSync(fileURLToPath(import.meta.url))))
+export const REVIEW = join(DIR, 'module-review.js')
+// The version of the workflow in <dir>: a hash of each file that runs, so an edit with no commit counts too, and the
+// commit for a reader of the log. self: the id that module-run.js holds, see SELF there.
+export function versionOf(dir = DIR) {
+  const files = ['module-run.js', 'module-review.js', ...readdirSync(join(dir, 'lib')).filter((x) => /^[^.].*\.(mjs|sh|json)$/.test(x)).sort().map((x) => 'lib/' + x)]
+  const h = createHash('sha256')
+  // A file that an update removed is a change like any other: the step that just ended must still be recorded.
+  const text = (f) => { try { return readFileSync(join(dir, f), 'utf8') } catch { return null } }
+  for (const f of files) h.update(f + '\0').update(text(f) ?? 'missing').update('\0')
+  // A git hook sets GIT_DIR, and git prefers it to the folder.
+  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !k.startsWith('GIT_')))
+  const git = (...x) => { try { return execFileSync('git', ['-C', dir, ...x], { env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() } catch { return null } }
+  const commit = git('log', '-1', '--format=%h', '--', '.') || 'no commit'
+  return { hash: h.digest('hex').slice(0, 12), commit: commit + (git('status', '--porcelain', '--', '.') ? ' with uncommitted changes' : ''), missing: files.find((f) => text(f) === null), self: text('module-run.js')?.match(/^const SELF = '([0-9a-f]{8})'$/m)?.[1] }
+}
+// Why this run must not go on, or null. started: the version in the state file. now: the version on disk.
+export function drift(started, now, self) {
+  if (now.missing) return 'the workflow file ' + now.missing + ' is missing in ~/.claude/workflows'
+  if (self && self !== now.self) return 'this session holds another version of module-run.js than ~/.claude/workflows; start the run again in a new session'
+  if (started && started.hash !== now.hash) return `the workflow changed since this run started (${started.commit}, ${started.hash}; now ${now.commit}, ${now.hash}); put the old version back, or go on with the new one: approve ["update"]`
+  return null
+}
 export const CONFIG = '.claude/factory.json'
 // Each script step runs with the allow list of clean-env.sh: no token of the caller reaches git,
 // gh, their hooks, or make. direnv exec loads .envrc again for the commands that need a token.
@@ -47,12 +70,13 @@ const RE = {
   branch: /^claude-(feat|fix|refactor|chore|docs|test|hotfix|wip)\/[a-z0-9]+(-[a-z0-9]+)*$/,
   name: /^[a-z0-9]+(-[a-z0-9]+)*$/,
   sha: /^[0-9a-f]{7,40}$/,
+  self: /^[0-9a-f]{8}$/,
   scope: /^[a-z0-9][a-z0-9._/-]*$/,
   type: /^(feat|fix|perf|build|chore|ci|docs|style|refactor|test|revert)$/,
   main: /^\/[A-Za-z0-9._/-]+$/,
 }
-const GATES = ['merge']
-const KEYS = ['main', 'tickets', 'slug', 'branch', 'project', 'parts', 'type', 'scope', 'prod', 'base', 'approve', 'dry', 'resume', 'repair', 'skip', 'step', 'rc', 'tokens', 'summary', 'evidence', 'round']
+const GATES = ['merge', 'update']
+const KEYS = ['main', 'tickets', 'slug', 'branch', 'project', 'parts', 'type', 'scope', 'prod', 'base', 'approve', 'dry', 'resume', 'repair', 'skip', 'step', 'rc', 'tokens', 'summary', 'evidence', 'round', 'self']
 
 // The run flags, in the one form that every command line uses. Values hold only safe characters (checked below),
 // so a command line needs no quoting.
@@ -60,7 +84,7 @@ export function flags(a) {
   return [
     '--main', a.main, '--tickets', a.tickets.join(','), '--slug', a.slug, '--branch', a.branch,
     ...(a.project ? ['--project', a.project] : []), ...(a.parts.length ? ['--parts', a.parts.join(',')] : []), '--type', a.type, '--scope', a.scope, '--prod', a.prod ? '1' : '0',
-    ...(a.base ? ['--base', a.base] : []), ...(a.approve.length ? ['--approve', a.approve.join(',')] : []),
+    ...(a.base ? ['--base', a.base] : []), ...(a.approve.length ? ['--approve', a.approve.join(',')] : []), ...(a.self ? ['--self', a.self] : []),
   ].join(' ')
 }
 
@@ -112,7 +136,7 @@ export function parseArgs(argv) {
   const list = (v) => (v ? v.split(',') : [])
   const a = {
     main: o.main, tickets: list(o.tickets), slug: o.slug, branch: o.branch, project: o.project, parts: list(o.parts),
-    type: o.type, scope: o.scope, prod: o.prod === undefined ? undefined : o.prod !== '0', base: o.base, approve: list(o.approve),
+    type: o.type, scope: o.scope, prod: o.prod === undefined ? undefined : o.prod !== '0', base: o.base, approve: list(o.approve), self: o.self,
   }
   const bad = (what) => { throw new UsageError('bad or missing --' + what) }
   if (!RE.main.test(a.main ?? '')) bad('main')
@@ -126,6 +150,7 @@ export function parseArgs(argv) {
   if (!['0', '1', undefined].includes(o.prod)) bad('prod')
   if (a.base !== undefined && !RE.sha.test(a.base)) bad('base')
   if (!a.approve.every((g) => GATES.includes(g))) bad('approve')
+  if (a.self !== undefined && !RE.self.test(a.self)) bad('self')
   const opts = { cmd: undefined, dry: !!o.dry, resume: !!o.resume, repair: !!o.repair, skip: !!o.skip, step: o.step, evidence: o.evidence, summary: o.summary }
   if (o.rc !== undefined) { if (!/^[0-9]+$/.test(o.rc)) bad('rc'); opts.rc = Number(o.rc) }
   if (o.tokens !== undefined) { if (!/^[0-9]+$/.test(o.tokens)) bad('tokens'); opts.tokens = Number(o.tokens) }
@@ -467,7 +492,9 @@ function cli(argv, held = {}) {
   a.cfg = loadConfig(ex('git', ['show', a.base + ':' + CONFIG]))
   for (const [k, given] of [['project', !!a.project], ['parts', a.parts.length > 0]]) if (a.cfg[k] !== given) throw new UsageError(`--${k} ${given ? 'is given, but no command of ' + CONFIG + ' uses it' : 'is missing; ' + CONFIG + ' uses it'}`)
   const now = () => new Date().toISOString()
+  const version = versionOf()
   const save = () => {
+    st.workflow ??= version
     st.args = { tickets: a.tickets, slug: a.slug, branch: a.branch, project: a.project, parts: a.parts, base: a.base, prod: a.prod }
     mkdirSync(dirname(abs(P.state)), { recursive: true })
     const tmp = abs(P.state) + '.tmp-' + process.pid
@@ -491,15 +518,20 @@ function cli(argv, held = {}) {
   }
   // Records open gates and skipped steps, then returns the first step that needs work.
   const advance = (dry) => {
+    // The step that just ended is recorded; no further step starts on another version. The files are read again here, after
+    // the facts: they can change while the core waits for the network.
+    const stop = () => { const evidence = drift(st.workflow, versionOf(), a.self); return evidence && { status: 'failed', evidence } }
     if (dry) {
       const out = []
-      const f = gatherFacts(a, st, ex, read)
+      const f = gatherFacts(a, st, ex, read), stopped = stop()
+      if (stopped) return stopped
       for (const s of steps(a)) if (st.steps[s.id]?.status !== 'done') out.push(view(s, 'run', a))
       return { status: 'dry', base: a.base, head: f.head, remaining: out }
     }
     for (;;) {
       const f = gatherFacts(a, st, ex, read)
-      const n = next(st, f, a)
+      const n = next(st, f, a), stopped = stop()
+      if (stopped) return stopped
       if (n.status !== 'auto') return { ...n, step: n.step && view(n.step, n.action, a, f) }
       mark(st, n.step.id, f, a, { rc: 0, at: now(), evidence: n.evidence, skipped: n.skipped, seeded: true })
       save()
@@ -509,10 +541,16 @@ function cli(argv, held = {}) {
   if (cmd === 'show') return { state: st }
   if (cmd === 'next') {
     if (opts.dry) return advance(true)
-    let dirty = !!st.args && st.args.prod !== a.prod
+    // The state holds the version from the first call on. Only the call that starts a run can take a new one: the flag stays in
+    // the later commands of the run, and there it must not accept the next change.
+    const fresh = !st.workflow, taken = opts.resume && a.approve.includes('update') && !fresh && st.workflow.hash !== version.hash && !drift(null, version, a.self)
+    if (!taken && drift(st.workflow, version, a.self)) return advance(false)
+    if (taken) st.workflow = version
+    let dirty = fresh || taken || (!!st.args && st.args.prod !== a.prod)
     if (opts.resume) for (const [id, r] of Object.entries(st.steps)) if (r.status === 'failed') { delete st.steps[id]; dirty = true }
     // An explicit --prod and the dropped records must hold when the run then waits or a later mark reloads.
     if (dirty) save()
+    if (fresh || taken) log('workflow', { at: now(), status: taken ? 'new version accepted' : 'version', head: version.commit, evidence: version.commit + ', ' + version.hash })
     return advance(false)
   }
   if (cmd === 'reset') {
