@@ -20,6 +20,8 @@ jobs:
       GH_REPO: ${{ github.repository }}
       RUN_ID: ${{ github.event.workflow_run.id }}
       ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
     steps:
       - run: |
           no_runner="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" \
@@ -29,4 +31,7 @@ jobs:
           sleep 600 # a queue that is full now is often free later
           # A person can start the run again during the wait. Then this attempt is not the last one.
           [ "$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .run_attempt)" = "$ATTEMPT" ] || exit 0
+          # A newer commit has its own run. A rerun of this one would cancel it (concurrency group in tests.yml).
+          newest="$(gh api -X GET "repos/$GH_REPO/actions/workflows/$WORKFLOW/runs" -f branch="$BRANCH" -f per_page=1 --jq '.workflow_runs[0].id')"
+          [ "$newest" = "$RUN_ID" ] || exit 0
           gh run rerun "$RUN_ID" --failed
