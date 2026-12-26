@@ -245,33 +245,38 @@ assert_eq "5.13 refresh ran brew a third time" 3 "$(calls)"
 
 echo "--- 5b. shells that start at the same moment add an entry once"
 # Two terminals opened together both passed the daily check, and each appended the same line.
+if (exec 9>"$TMPD/lock-probe" && lockf -s -t 0 9) 2>/dev/null; then
+	write_brewfile
+	rm -f "$CALLS" "$STAMP"
+	printf 'uv "engine", source: "git+https://example.com/engine@v1"\n' >"$DUMP"
+	export STUB_SLEEP=0.3
+	for _ in 1 2 3 4 5 6; do sync_run refresh >/dev/null 2>&1 & done
+	wait
+	unset STUB_SLEEP
+	assert_eq "5b.1 brew ran once" 1 "$(calls)"
+	assert_eq "5b.2 the new entry is in the file once" 1 "$(grep -c '^uv "engine"' "$BF")"
+	touch -t 200001010000 "$STAMP" "$STAMP.lock"
+	sync_run refresh >/dev/null 2>&1
+	assert_eq "5b.3 a lock file left by a killed shell does not stop the next day" 2 "$(calls)"
+	touch -t 200001010000 "$STAMP"
+	(
+		exec 9>"$STAMP.lock"
+		lockf -s -t 0 9
+		sync_run refresh >/dev/null 2>&1 9>&-
+	)
+	assert_eq "5b.4 a shell that holds the lock stops the others" 2 "$(calls)"
+	sync_run refresh >/dev/null 2>&1
+	assert_eq "5b.5 the skipped day is still due when the lock is free" 3 "$(calls)"
+else
+	echo "  SKIP  5b.1 to 5b.5 (this macOS has no lockf for a file handle)"
+fi
 write_brewfile
 rm -f "$CALLS" "$STAMP"
-printf 'uv "engine", source: "git+https://example.com/engine@v1"\n' >"$DUMP"
-export STUB_SLEEP=0.3
-for _ in 1 2 3 4 5 6; do sync_run refresh >/dev/null 2>&1 & done
-wait
-unset STUB_SLEEP
-assert_eq "5b.1 brew ran once" 1 "$(calls)"
-assert_eq "5b.2 the new entry is in the file once" 1 "$(grep -c '^uv "engine"' "$BF")"
-touch -t 200001010000 "$STAMP" "$STAMP.lock"
-sync_run refresh >/dev/null 2>&1
-assert_eq "5b.3 a lock file left by a killed shell does not stop the next day" 2 "$(calls)"
-touch -t 200001010000 "$STAMP"
-(
-	exec 9>"$STAMP.lock"
-	lockf -s -t 0 9
-	sync_run refresh >/dev/null 2>&1 9>&-
-)
-assert_eq "5b.4 a shell that holds the lock stops the others" 2 "$(calls)"
-sync_run refresh >/dev/null 2>&1
-assert_eq "5b.5 the skipped day is still due when the lock is free" 3 "$(calls)"
-touch -t 200001010000 "$STAMP"
 printf '#!/bin/sh\nexit 64\n' >"$STUB/lockf"
 chmod +x "$STUB/lockf"
 sync_run refresh >/dev/null 2>&1
 rm "$STUB/lockf"
-assert_eq "5b.6 a lockf that does not know the call does not stop the check" 4 "$(calls)"
+assert_eq "5b.6 a lockf that does not know the call does not stop the check" 1 "$(calls)"
 
 echo "--- 6. refresh skips when a condition fails"
 write_brewfile
