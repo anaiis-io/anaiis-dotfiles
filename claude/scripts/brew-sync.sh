@@ -30,7 +30,8 @@ if [ "$verb" = refresh ]; then
 	# Shells that start at the same moment must not all pass the daily check. Only the one that
 	# gets the lock reads and sets the stamp. The system drops the lock when the shell ends or dies.
 	exec 9>"$STAMP.lock"
-	/usr/bin/lockf -s -t 0 9 || exit 0
+	# 75 means that another shell holds it. After any other error (an older macOS), go on without a lock.
+	lockf -s -t 0 9 2>/dev/null || [ $? -ne 75 ] || exit 0
 	mtime=0
 	if [ -f "$STAMP" ]; then
 		mtime="$(stat -c %Y "$STAMP" 2>/dev/null || stat -f %m "$STAMP" 2>/dev/null || echo 0)"

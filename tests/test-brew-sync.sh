@@ -260,12 +260,18 @@ assert_eq "5b.3 a lock file left by a killed shell does not stop the next day" 2
 touch -t 200001010000 "$STAMP"
 (
 	exec 9>"$STAMP.lock"
-	/usr/bin/lockf -s -t 0 9
+	lockf -s -t 0 9
 	sync_run refresh >/dev/null 2>&1 9>&-
 )
 assert_eq "5b.4 a shell that holds the lock stops the others" 2 "$(calls)"
 sync_run refresh >/dev/null 2>&1
 assert_eq "5b.5 the skipped day is still due when the lock is free" 3 "$(calls)"
+touch -t 200001010000 "$STAMP"
+printf '#!/bin/sh\nexit 64\n' >"$STUB/lockf"
+chmod +x "$STUB/lockf"
+sync_run refresh >/dev/null 2>&1
+rm "$STUB/lockf"
+assert_eq "5b.6 a lockf that does not know the call does not stop the check" 4 "$(calls)"
 
 echo "--- 6. refresh skips when a condition fails"
 write_brewfile
