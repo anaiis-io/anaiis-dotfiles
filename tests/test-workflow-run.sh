@@ -147,6 +147,12 @@ out="$(run_mr "$(with '{"approve":"merge"}')" '[]' 2>&1)"
 assert "an approval that is not a list throws" holds "$out" '(.error | contains("arg approve")) and (.calls | length) == 0'
 out="$(run_mr "$(with '{"dry":"yes"}')" '[]' 2>&1)"
 assert "a dry that is not a boolean throws, so it cannot start a real run" holds "$out" '(.error | contains("arg dry")) and (.calls | length) == 0'
+# The core compares the id that this file holds with the id on disk, so the id must change with each edit.
+id="$(node --input-type=module -e 'import { readFileSync } from "node:fs"; import { fnv } from "./lib/run-state.mjs"; console.log(fnv(readFileSync("module-run.js", "utf8").replace(/^const SELF = .*$/m, "")))')"
+assert_eq "SELF in module-run.js is the id of the file (after an edit, set it to the expected value)" "const SELF = '$id'" "$(grep '^const SELF = ' module-run.js)"
+assert "each command of a run carries the id" holds "$main" ".calls[0].cmd | contains(\" --self $id\")"
+out="$(run_mr "$(with '{"approve":["merge","update"]}')" "$DONES" 2>&1)"
+assert "the approval of an update reaches the core" holds "$out" '.calls[0].cmd | contains(" --approve merge,update ")'
 # The order and the done checks live in the core only.
 for id in "'final'" "'fold'" "'cr1-export'" "'prod-e2e'" 'gatePass'; do
 	assert "module-run.js names no step or check of the core ($id)" bash -c '! grep -qF -- "$1" module-run.js' _ "$id"

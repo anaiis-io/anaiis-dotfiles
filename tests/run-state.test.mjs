@@ -2,12 +2,12 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { execFileSync, spawnSync } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, rmSync, symlinkSync } from 'node:fs'
+import { mkdtempSync, readFileSync, writeFileSync, existsSync, readdirSync, mkdirSync, rmSync, symlinkSync, cpSync, appendFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  STAGE_MODELS, steps, next, mark, loadState, parseArgs, gatePass, gatherFacts, crFindings, severity, view, decided, flags, paths, UsageError, STATE_VERSION, fnv, loadConfig, REVIEW,
+  STAGE_MODELS, steps, next, mark, loadState, parseArgs, gatePass, gatherFacts, crFindings, severity, view, decided, flags, paths, UsageError, STATE_VERSION, fnv, loadConfig, REVIEW, versionOf, drift,
 } from '../claude/workflows/lib/run-state.mjs'
 
 // A scratch directory that the test removes when it ends.
@@ -718,4 +718,77 @@ test('CLI: a mark with the name of a later step is refused and records nothing',
   const r = spawnSync('node', [CORE, 'mark', '--step', 'fix', '--rc', '0', ...flags(a).split(' ')], { encoding: 'utf8' })
   assert.deepEqual([r.status, /fix cannot be recorded before decide/.test(r.stderr)], [2, true], 'planted: the fixer is skipped')
   assert.equal(readFileSync(file, 'utf8'), text)
+})
+
+// A copy of the workflow that a test can change, in a git repo, and a project repo beside it.
+const copyOf = (t) => {
+  const dir = scratch(t, 'run-state-version-'), wf = join(dir, 'wf'), repo = join(dir, 'repo')
+  cpSync(dirname(dirname(CORE)), wf, { recursive: true })
+  const git = (...x) => execFileSync('git', ['-C', wf, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.hooksPath=/dev/null', ...x], { encoding: 'utf8', stdio: 'pipe' }).trim()
+  git('init', '-q'); git('add', '.'); git('commit', '-q', '-m', 'one')
+  mkdirSync(repo); repoAt(repo)
+  return { wf, repo, git }
+}
+
+test('version: each file that runs counts, also with no commit; the guide, a hidden file, and a bare commit do not', (t) => {
+  const { wf, git } = copyOf(t), one = versionOf(wf)
+  assert.match(one.commit, /^[0-9a-f]{7,}$/)
+  writeFileSync(join(wf, 'lib/.DS_Store'), 'x'); appendFileSync(join(wf, 'README.md'), 'x')
+  git('add', 'README.md'); git('commit', '-q', '-m', 'guide')
+  assert.equal(versionOf(wf).hash, one.hash, 'planted: a run stops for a change that runs nothing')
+  for (const f of ['module-run.js', 'module-review.js', 'lib/gate.sh', 'lib/run-state.mjs', 'lib/codex-review.schema.json']) {
+    const text = readFileSync(join(wf, f), 'utf8')
+    appendFileSync(join(wf, f), '\n')
+    const now = versionOf(wf)
+    assert.deepEqual([now.hash === one.hash, now.commit.endsWith(' with uncommitted changes')], [false, true], 'planted: a change of ' + f + ' goes unseen')
+    writeFileSync(join(wf, f), text)
+  }
+  // A git hook that starts the core must not change the answer.
+  process.env.GIT_DIR = '/nowhere'
+  try { assert.match(versionOf(wf).commit, /^[0-9a-f]{7,}/, 'planted: the GIT_DIR of a hook') } finally { delete process.env.GIT_DIR }
+})
+
+test('version: a change during a run stops it before the next step, and only the user lets it go on', (t) => {
+  const { wf, repo } = copyOf(t), gate = join(wf, 'lib/gate.sh'), old = readFileSync(gate, 'utf8')
+  const cli = (over, ...x) => { const r = spawnSync('node', [join(wf, 'lib/run-state.mjs'), ...x, ...flags(A({ main: repo, base: undefined, ...over })).split(' ')], { encoding: 'utf8' }); return r.status === 0 ? JSON.parse(r.stdout) : r.stderr }
+  const P = paths(A()), state = () => JSON.parse(readFileSync(join(repo, P.state), 'utf8')), log = () => readFileSync(join(repo, P.runlog), 'utf8')
+  assert.equal(cli({}, 'next', '--resume').step.id, 'setup')
+  const first = state().workflow.hash
+  assert.ok(log().includes('| workflow | version | '), 'the log names the version')
+  assert.ok(log().includes(first))
+  execFileSync('git', ['-C', repo, 'branch', A().branch])
+  appendFileSync(gate, '# new\n')
+  // The step that was running is recorded, so its work is not lost. No step follows.
+  const ended = cli({}, 'mark', '--step', 'setup', '--rc', '0')
+  assert.deepEqual([ended.marked.status, ended.next.status, ended.next.step], ['done', 'failed', undefined], 'planted: the next step runs on the new version')
+  assert.match(ended.next.evidence, /the workflow changed since this run started .* approve \["update"\]/)
+  const kept = readFileSync(join(repo, P.state), 'utf8')
+  for (const x of [['next'], ['next', '--resume'], ['next', '--dry']]) assert.equal(cli({}, ...x).status, 'failed', 'planted: ' + x.join(' '))
+  assert.equal(cli({ approve: ['merge'] }, 'next', '--resume').status, 'failed', 'planted: the approval of the merge accepts an update')
+  assert.equal(cli({ approve: ['update'] }, 'next').status, 'failed', 'planted: a call in the middle of a run accepts an update')
+  assert.equal(readFileSync(join(repo, P.state), 'utf8'), kept, 'a refused call changes nothing')
+  // The old files are back: the run goes on.
+  writeFileSync(gate, old)
+  assert.equal(cli({}, 'next').step.id, 'brief')
+  // The user accepts the new version. The next change stops the run again, though the approval is still in the flags.
+  appendFileSync(gate, '# new\n')
+  assert.equal(cli({ approve: ['update'] }, 'next', '--resume').step.id, 'brief')
+  assert.notEqual(state().workflow.hash, first)
+  assert.ok(log().includes('| workflow | new version accepted | '))
+  appendFileSync(gate, '# newer\n')
+  assert.equal(cli({ approve: ['update'] }, 'next').status, 'failed', 'planted: one approval accepts every later change')
+})
+
+test('version: a session with an old copy of module-run.js is refused, and it writes no state', (t) => {
+  const { wf, repo } = copyOf(t), self = versionOf(wf).self
+  assert.match(self, /^[0-9a-f]{8}$/)
+  const run = (id, approve = []) => JSON.parse(spawnSync('node', [join(wf, 'lib/run-state.mjs'), 'next', '--resume', ...flags(A({ main: repo, base: undefined, approve, self: id })).split(' ')], { encoding: 'utf8' }).stdout)
+  for (const approve of [[], ['update']]) assert.match(run('deadbeef', approve).evidence, /another version of module-run\.js .* new session/, 'planted: old steps with new files')
+  assert.ok(!existsSync(join(repo, paths(A()).state)))
+  assert.equal(run(self).step.id, 'setup')
+  const kept = readFileSync(join(repo, paths(A()).state), 'utf8')
+  appendFileSync(join(wf, 'lib/gate.sh'), '# new\n')
+  assert.match(run('deadbeef', ['update']).evidence, /new session/)
+  assert.equal(readFileSync(join(repo, paths(A()).state), 'utf8'), kept, 'planted: an old session accepts an update')
+  assert.equal(drift({ hash: 'a' }, { hash: 'a', self }, undefined), null, 'a call by hand gives no id')
 })

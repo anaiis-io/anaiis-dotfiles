@@ -16,13 +16,16 @@ export const meta = {
 //               parts in the order of the release
 //   ticket_type feat, fix, and so on (the PR title); scope: the commit scope (default: the first part)
 //   base        optional: the base commit (default: main HEAD at the first run, kept in the state file)
-//   approve     optional: gate names the user cleared (["merge"])
+//   approve     optional: what the user cleared: "merge", and "update" to go on after a change of the workflow
 //   prod        optional, default true: deploy to production after the merge
 //   dry         optional: list the remaining steps and their commands; run nothing
 // The core holds the step order, the done checks, and the state file. This script only runs
 // what `next` returns and records the result with `mark`. Run it by scriptPath after an edit.
 // It trusts no copy of a core output without its check: on a mismatch it asks `next` again.
 const A = args ?? {}
+// The id of this file: fnv of its text without this line. A session keeps this file in memory, and the core reads the id on
+// disk, so an old copy cannot run with new files. After an edit, tests/test-workflow-run.sh prints the new id.
+const SELF = '1b1e1314'
 // The core checks the same patterns again; these keep every command line free of shell syntax before it is built.
 const OK = {
   main: /^\/[A-Za-z0-9._/-]+$/, ticket: /^[A-Z]+-[1-9][0-9]*$/, slug: /^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]+(-[a-z0-9]+)*$/,
@@ -40,14 +43,14 @@ if (A.parts !== undefined && (!list(A.parts).length || !A.parts.every((w) => typ
 if (typeof A.ticket_type !== 'string' || !OK.type.test(A.ticket_type)) bad('ticket_type')
 if (typeof scope !== 'string' || !OK.scope.test(scope)) bad('scope')
 if (A.base !== undefined && (typeof A.base !== 'string' || !OK.sha.test(A.base))) bad('base')
-if (A.approve !== undefined && (!Array.isArray(A.approve) || !A.approve.every((g) => g === 'merge'))) bad('approve')
+if (A.approve !== undefined && (!Array.isArray(A.approve) || !A.approve.every((g) => ['merge', 'update'].includes(g)))) bad('approve')
 if (A.dry !== undefined && typeof A.dry !== 'boolean') bad('dry')
 if (A.prod !== undefined && typeof A.prod !== 'boolean') bad('prod')
 
 const FLAGS = [
   '--main', A.main, '--tickets', A.tickets.join(','), '--slug', A.slug, '--branch', A.branch,
   ...(A.project ? ['--project', A.project] : []), ...(A.parts ? ['--parts', A.parts.join(',')] : []), '--type', A.ticket_type, '--scope', scope, ...(A.prod === undefined ? [] : ['--prod', A.prod ? '1' : '0']),
-  ...(A.base ? ['--base', A.base] : []), ...(list(A.approve).length ? ['--approve', A.approve.join(',')] : []),
+  ...(A.base ? ['--base', A.base] : []), ...(list(A.approve).length ? ['--approve', A.approve.join(',')] : []), '--self', SELF,
 ].join(' ')
 const CORE = `cd ${A.main} && node ~/.claude/workflows/lib/run-state.mjs`
 const NEXT = `${CORE} next ${FLAGS}`
