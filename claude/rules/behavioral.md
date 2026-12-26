@@ -73,7 +73,7 @@ Read-only means the command writes nothing, prints no secret, and does not touch
 
 | Error | A variant is | Report at once when |
 |---|---|---|
-| Guard or hook block | Use the safe way that the message names. | The message says the action is destructive or reads a secret. |
+| Guard or hook block | Use the safe way that the message names. | The message names no safe way, or it says that only the user does the action. |
 | Syntax, flag, or reserved-word error | Read the usage text or the dialect error, fix the command, send it again. | Never. |
 | Not found | Check the spelling, the working directory, the branch, and the project or region. List the parent. | The parent list shows the object is absent. |
 | Access denied | Confirm the identity and project. Then confirm the object exists by a second read path (`describe`, `INFORMATION_SCHEMA`, a dry run). | Two paths return the same denial that names a missing permission. |
