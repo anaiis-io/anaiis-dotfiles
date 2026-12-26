@@ -1,183 +1,102 @@
 #!/usr/bin/env bash
-# tests/test-cost-guard.sh -- verify cost-guard.sh
+# tests/test-cost-guard.sh -- cost-guard.sh asks before a session with many agents starts more.
 #
-# Confirms: Explore/Plan pass through with info; general-purpose agents are
-# counted and blocked above cap; COST_GUARD_GP_LIMIT is respected; stamp
-# files are managed correctly.
-#
-# Exit 0 if all tests pass; non-zero on any failure.
+# It is the only automatic brake on runaway agents. It must see the agents of a workflow, where no hook
+# fires, and an accepted question must let the work go on.
 
 set -u
-
-# Isolate from the user's shell config (shared.bash exports this var);
-# section 5 tests the default cap, section 6 sets its own value inline.
-unset COST_GUARD_GP_LIMIT
 
 REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=tests/lib/assert.sh
 . "$REPO_DIR/tests/lib/assert.sh"
 HOOK="$REPO_DIR/claude/hooks/cost-guard.sh"
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+export HOME="$WORK/home"     # the hook writes its log there
+unset COST_GUARD_AGENT_LIMIT # shared.bash exports it
+LOG="$HOME/.claude/logs/cost-guard-blocks.log"
 
-assert_exit() {
-	local label="$1" want="$2" json="$3"
-	local got
-	got=$(
-		printf '%s' "$json" | bash "$HOOK" 2>/dev/null
-		echo $?
-	)
-	if [ "$got" = "$want" ]; then
-		pass "$label"
-	else
-		fail "$label (got exit=$got, want $want)"
-	fi
+# session <name>: a new session with no agents
+session() { AGENTS="$WORK/$1/subagents"; }
+
+# agents <n> [folder]: add n agent files, as Claude Code writes them
+agents() {
+	local dir="$AGENTS${2:+/$2}" i
+	mkdir -p "$dir"
+	for ((i = 0; i < $1; i++)); do : >"$dir/agent-$RANDOM-$SECONDS-$i-$RANDOM.jsonl"; done
 }
 
-assert_stderr_contains() {
-	local label="$1" needle="$2" json="$3"
-	local stderr_out
-	stderr_out=$(printf '%s' "$json" | bash "$HOOK" 2>&1 >/dev/null)
-	if printf '%s' "$stderr_out" | grep -qF "$needle"; then
-		pass "$label"
-	else
-		fail "$label (stderr missing '$needle'; got: ${stderr_out:0:100})"
-	fi
+# event <PreToolUse|PostToolUse> <call id> [tool]
+event() {
+	jq -nc --arg e "$1" --arg id "$2" --arg t "${3:-Workflow}" --arg p "${AGENTS%/subagents}.jsonl" \
+		'{hook_event_name: $e, tool_use_id: $id, tool_name: $t, transcript_path: $p, session_id: "s1", tool_input: {}}' \
+		| "$BASH" "$HOOK"
 }
 
-make_agent_input() {
-	local subtype="$1" desc="$2" sid="$3" prompt="${4:-short prompt}"
-	printf '{"tool_name":"Agent","session_id":"%s","tool_input":{"subagent_type":"%s","description":"%s","prompt":"%s"}}' \
-		"$sid" "$subtype" "$desc" "$prompt"
+# start <call id> [tool]: print the decision for a start, "go" when the hook says nothing
+start() {
+	local out
+	out="$(event PreToolUse "$@")" || { echo "exit $?" && return; }
+	jq -r '.hookSpecificOutput.permissionDecision' <<<"${out:-{\"hookSpecificOutput\":{\"permissionDecision\":\"go\"\}\}}"
 }
 
-# ── 2. Bounded agents pass through ────────────────────────────────────────────
+echo "--- 1. What counts"
+session one
+assert_eq "1.1 the first start of a session" go "$(start a)"
+agents 100
+agents 99 workflows/wf_1
+: >"$AGENTS/workflows/wf_1/journal.jsonl"
+: >"$AGENTS/agent-1.meta.json"
+assert_eq "1.2 199 agents, and files that are no agents" go "$(start b)"
+assert_eq "1.3 no question, no log" no "$([ -e "$LOG" ] && echo yes || echo no)"
+agents 1 workflows/wf_2
+assert_eq "1.4 200 agents, half of them in workflows: a workflow start asks" ask "$(start c)"
+assert_eq "1.5 an agent start asks too" ask "$(start d Agent)"
+assert_eq "1.6 the reason names the count, in the dialog and in the message after it" "200 agents 200 agents" \
+	"$(event PreToolUse e | jq -r '[.hookSpecificOutput.permissionDecisionReason, .systemMessage | capture("(?<n>[0-9]+ agents)").n] | join(" ")')"
+assert_eq "1.7 one log line for each question: session, count, tool" $'s1\t200\tWorkflow\ns1\t200\tAgent\ns1\t200\tWorkflow' "$(cut -f2- "$LOG")"
 
-echo
-echo "--- 2. Bounded agents pass (Explore, Plan, claude-code-guide)"
+echo "--- 2. Yes and no"
+session two
+agents 200
+assert_eq "2.1 the question" ask "$(start a)"
+agents 5
+assert_eq "2.2 after a no, the next start asks again, also when running work added agents" ask "$(start b)"
+event PostToolUse b
+assert_eq "2.3 after a yes, the next start goes" go "$(start c)"
+agents 199
+assert_eq "2.4 199 agents after the yes" go "$(start d)"
+agents 1
+assert_eq "2.5 200 agents after the yes: a new question" ask "$(start e)"
 
-SID_B="cost-test-bounded-$$-$(date +%s)"
+session three
+agents 199
+assert_eq "2.6 a start below the limit" go "$(start a Agent)"
+agents 1
+event PostToolUse a Agent
+assert_eq "2.7 its end above the limit is not a yes" ask "$(start b)"
 
-# Exit 0 alone cannot tell the bounded branch from an under-cap counted spawn
-# (both exit 0). The bounded branch is the only one whose notice names the
-# subagent type ("[cost] Explore agent (~..."); the counted branch prints
-# "[cost] general-purpose agent #N/LIMIT". Each pair below fails if its type
-# is dropped from the "Explore | Plan | claude-code-guide" case in
-# cost-guard.sh: the input then falls to the counted branch and the notice
-# no longer names the type.
-assert_exit "2.1 Explore passes" 0 \
-	"$(make_agent_input 'Explore' 'find thing' "$SID_B")"
-assert_stderr_contains "2.1b Explore takes the bounded branch (notice names the type)" "[cost] Explore agent (" \
-	"$(make_agent_input 'Explore' 'find thing' "$SID_B")"
-assert_exit "2.2 Plan passes" 0 \
-	"$(make_agent_input 'Plan' 'plan task' "$SID_B")"
-assert_stderr_contains "2.2b Plan takes the bounded branch (notice names the type)" "[cost] Plan agent (" \
-	"$(make_agent_input 'Plan' 'plan task' "$SID_B")"
-assert_exit "2.3 claude-code-guide passes" 0 \
-	"$(make_agent_input 'claude-code-guide' 'answer question' "$SID_B")"
-assert_stderr_contains "2.3b claude-code-guide takes the bounded branch (notice names the type)" "[cost] claude-code-guide agent (" \
-	"$(make_agent_input 'claude-code-guide' 'answer question' "$SID_B")"
+# The yes to an agent in the foreground arrives when that agent is done. Others can start in between.
+session late
+agents 200
+start a Agent >/dev/null
+agents 200
+event PostToolUse a Agent
+assert_eq "2.8 the next question counts from the question, not from the end of the agent" ask "$(start b)"
+event PostToolUse b
+event PostToolUse a Agent
+assert_eq "2.9 the late yes to an older question does not replace a newer one" go "$(start c)"
 
-# ── 3. CodeRabbit surgeon passes through ──────────────────────────────────────
+echo "--- 3. The limit"
+session four
+agents 3
+assert_eq "3.1 a lower limit" ask "$(COST_GUARD_AGENT_LIMIT=3 start a)"
+assert_eq "3.2 a value that is no number means 200" go "$(COST_GUARD_AGENT_LIMIT=many start b)"
+assert_eq "3.3 shared.bash exports 200" 200 "$(sed -n 's/^export COST_GUARD_AGENT_LIMIT="\(.*\)"$/\1/p' "$REPO_DIR/bash/shared.bash")"
 
-echo
-echo "--- 3. Code-surgeon with CR-NNN description passes"
-
-SID_CR="cost-test-cr-$$-$(date +%s)"
-STAMP_CR="/tmp/claude-session-${SID_CR}.gp-count"
-
-# Exit 0 alone doesn't prove exemption -- a counted-but-under-cap call also
-# exits 0. The stamp file only gets written on the counted (non-exempt) path,
-# so its absence after the call is the real signal.
-assert_exempt() {
-	local label="$1" desc="$2"
-	rm -f "$STAMP_CR"
-	local exit_code
-	exit_code=$(
-		printf '%s' "$(make_agent_input 'general-purpose' "$desc" "$SID_CR")" | bash "$HOOK" 2>/dev/null
-		echo $?
-	)
-	if [ "$exit_code" = "0" ] && [ ! -f "$STAMP_CR" ]; then
-		pass "$label"
-	else
-		fail "$label (exit=$exit_code, stamp $([ -f "$STAMP_CR" ] && echo present || echo absent))"
-	fi
-}
-
-assert_exempt "3.1 Fix CR-123 surgeon exempt from GP count" "Fix CR-123: typo in handler"
-assert_exempt "3.2 Fix CR-PR-11-3699782339 (PR-mode id) surgeon exempt from GP count" "Fix CR-PR-11-3699782339: typo in handler"
-assert_exempt "3.3 Fix CR-PR-11-123,PR-11-456 (batched PR-mode ids) surgeon exempt from GP count" "Fix CR-PR-11-123,PR-11-456: shared file"
-assert_exempt "3.4 Triage CR-PR-21-3940715835 (coderabbit-triage) exempt from GP count" "Triage CR-PR-21-3940715835: require a live node"
-assert_exempt "3.5 Verify intent CR-PR-21-3940715835 (intent-verifier) exempt from GP count" "Verify intent CR-PR-21-3940715835: require a live node"
-
-rm -f "$STAMP_CR"
-
-# ── 4. General-purpose agents below cap are counted and allowed ───────────────
-
-echo
-echo "--- 4. GP agents below cap pass"
-
-SID_GP="cost-test-gp-$$-$(date +%s)"
-STAMP="/tmp/claude-session-${SID_GP}.gp-count"
-rm -f "$STAMP"
-
-assert_exit "4.1 GP spawn #1 passes" 0 \
-	"$(make_agent_input 'general-purpose' 'do research' "$SID_GP")"
-
-if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "1" ]; then
-	pass "4.2 stamp file created with count=1"
-else
-	fail "4.2 stamp file missing or wrong (content: $(cat "$STAMP" 2>/dev/null || echo 'absent'))"
-fi
-
-assert_exit "4.3 GP spawn #2 passes" 0 \
-	"$(make_agent_input 'general-purpose' 'more research' "$SID_GP")"
-
-if [ -f "$STAMP" ] && [ "$(cat "$STAMP")" = "2" ]; then
-	pass "4.4 stamp incremented to 2"
-else
-	fail "4.4 stamp not incremented (content: $(cat "$STAMP" 2>/dev/null || echo 'absent'))"
-fi
-
-rm -f "$STAMP"
-
-# ── 5. GP agents at cap are blocked ───────────────────────────────────────────
-
-echo
-echo "--- 5. GP agents above cap are blocked"
-
-SID_CAP="cost-test-cap-$$-$(date +%s)"
-STAMP_CAP="/tmp/claude-session-${SID_CAP}.gp-count"
-# Pre-seed at the default cap (10) so next spawn is #11 (exceeds limit)
-echo "10" >"$STAMP_CAP"
-
-assert_exit "5.1 GP spawn #11 blocked when cap=10" 2 \
-	"$(make_agent_input 'general-purpose' 'over-cap task' "$SID_CAP")"
-
-assert_stderr_contains "5.2 block message emitted" "COST GATE BLOCK" \
-	"$(make_agent_input 'general-purpose' 'over-cap task' "$SID_CAP")"
-
-rm -f "$STAMP_CAP"
-
-# ── 6. COST_GUARD_GP_LIMIT env var is respected ───────────────────────────────
-
-echo
-echo "--- 6. COST_GUARD_GP_LIMIT override"
-
-SID_LIM="cost-test-lim-$$-$(date +%s)"
-STAMP_LIM="/tmp/claude-session-${SID_LIM}.gp-count"
-echo "2" >"$STAMP_LIM"
-
-# With custom limit=2, spawn #3 should be blocked
-got=$(
-	printf '%s' "$(make_agent_input 'general-purpose' 'third task' "$SID_LIM")" \
-		| COST_GUARD_GP_LIMIT=2 bash "$HOOK" 2>/dev/null
-	echo $?
-)
-if [ "$got" = "2" ]; then
-	pass "6.1 COST_GUARD_GP_LIMIT=2 blocks spawn #3"
-else
-	fail "6.1 COST_GUARD_GP_LIMIT=2 should block spawn #3 (got exit=$got)"
-fi
-
-rm -f "$STAMP_LIM"
+echo "--- 4. settings.json"
+wired() { jq -r --arg e "$1" '.hooks[$e][] | select(any(.hooks[]; .command | endswith("/cost-guard.sh"))) | .matcher' "$REPO_DIR/claude/settings.json"; }
+assert_eq "4.1 the question before a start" "Agent|Workflow" "$(wired PreToolUse)"
+assert_eq "4.2 the yes after it" "Agent|Workflow" "$(wired PostToolUse)"
 
 summary
