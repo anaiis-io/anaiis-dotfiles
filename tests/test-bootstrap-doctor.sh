@@ -143,7 +143,7 @@ lines() {
 # ~/anaiis-dotfiles links to it, as install.sh arranges when the clone is not at the canonical path.
 H="$TMPD/template"
 mkdir -p "$H/.claude/memory" "$H/.ssh" "$H/.config/anaiis-dotfiles" "$H/.claude/plugins/cache/mk1/alpha" "$H/.claude/plugins/cache/mk2/beta"
-mkdir -p "$H.repo/claude/"{rules,commands,skills,agents,hooks,scripts}
+mkdir -p "$H.repo/claude/"{rules,commands,skills,agents,hooks,scripts,workflows}
 lines .bashrc '# mine' "$PATH_LINE" "$SHARED_LINE"
 lines .bash_profile "$LOGIN_LINE"
 lines .ssh/known_hosts "github.com $KEYTEXT"
@@ -158,7 +158,7 @@ jq -n --arg pin "$STUB_PIN" --arg cmd '${CLAUDE_CODE_SHELL:-bash} $HOME/.claude/
 echo '{}' >"$H.repo/claude/keybindings.json"
 git init -q "$H.repo"
 git -C "$H.repo" remote add origin https://github.com/anaiis-io/anaiis-dotfiles.git
-NAMES="settings.json keybindings.json rules commands skills agents hooks scripts"
+NAMES="settings.json keybindings.json rules commands skills agents hooks scripts workflows"
 
 # build_home <path>: a healthy HOME, with the links that install.sh makes
 build_home() {

@@ -135,40 +135,29 @@ assert_eq "3.4 the second run ends with Done." 1 "$(printf '%s\n' "$OUT" | grep 
 
 echo "--- 4. the doctor agrees"
 ENABLED="$(jq '[(.enabledPlugins // {}) | to_entries[] | select(.value == true)] | length' "$H/.claude/settings.json")"
-# Doctor check 7 reads the shell pin and the hook commands from the settings.json that the links reach.
-# That file sits in the main checkout, which holds neither until the branch that adds them merges. Count
-# the expected gap from the file itself: one line for an absent pin, one for commands with a bare bash.
-# Once the main checkout holds both, GAP is 0 and this section is strict. The repo's own settings.json
-# is checked by tests/test-bash-baseline.sh, which does not read through the links.
-# shortcut: GAP reads the live main checkout and repeats the counting filter of the doctor. Once PR 38
-# has merged, delete GAP and the two lines that set it, and assert a count of 0 for check 7.
+# The links point at the main checkout. A folder that this branch adds is not there until the branch merges, so the doctor
+# reports one MISSING line for its link. In the main checkout GAP is 0 and this section is strict.
 GAP=0
-[ -n "$(jq -r '.env.CLAUDE_CODE_SHELL // empty' "$H/.claude/settings.json")" ] || GAP=$((GAP + 1))
-# shellcheck disable=SC2016 # ${...} stays literal: it is the text that settings.json holds
-[ "$(jq '[.. | objects | select(has("command")) | .command | select(startswith("${CLAUDE_CODE_SHELL:-bash} ") | not)] | length' "$H/.claude/settings.json")" -eq 0 ] || GAP=$((GAP + 1))
+for name in rules commands skills agents hooks scripts workflows; do
+	[ -d "$MAIN/claude/$name" ] || GAP=$((GAP + 1))
+done
 OUT="$(HOME="$H" PATH="$TMPD/stub:$PATH" "$BASH" "$DOCTOR" 2>&1)"
 RC=$?
 okl() { printf '%s\n' "$OUT" | grep -c "$1"; }
 assert_eq "4.1 ok for the PATH line" 1 "$(okl '^ok ~/.bashrc PATH line$')"
 assert_eq "4.2 ok for the shared.bash line" 1 "$(okl '^ok ~/.bashrc shared.bash line$')"
 assert_eq "4.3 ok for the login shell file" 1 "$(okl '^ok ~/.bash_profile mentions ~/.bashrc$')"
-assert_eq "4.4 ok for all eight links" 8 "$(okl '^ok ~/.claude/[a-z.]* -> ~/anaiis-dotfiles/claude$')"
+assert_eq "4.4 ok for all nine links" "$((9 - GAP))" "$(okl '^ok ~/.claude/[a-z.]* -> ~/anaiis-dotfiles/claude$')"
 assert_eq "4.12 ok for the local memory folder" 1 "$(okl '^ok ~/.claude/memory (local folder)$')"
 assert_eq "4.5 one MISSING line per enabled plugin" "$ENABLED" "$(okl '^MISSING plugin ')"
-assert_eq "4.6 no other MISSING line (check 7 adds GAP lines)" "$((ENABLED + GAP))" "$(okl '^MISSING ')"
+assert_eq "4.6 no other MISSING line (GAP: a folder that waits for the merge)" "$((ENABLED + GAP))" "$(okl '^MISSING ')"
 assert_eq "4.7 the host key is not needed for https" 1 "$(okl '^ok github.com host key (not needed: gh protocol https, origin https)$')"
-assert_eq "4.8 summary counts the missing plugins and the check 7 gap" "doctor: $((ENABLED + GAP)) missing" "$(printf '%s\n' "$OUT" | tail -n 1)"
+assert_eq "4.8 summary counts the missing plugins and the gap" "doctor: $((ENABLED + GAP)) missing" "$(printf '%s\n' "$OUT" | tail -n 1)"
 if [ "$((ENABLED + GAP))" -gt 0 ]; then WANT_RC=1; else WANT_RC=0; fi
 assert_eq "4.9 exit code follows the missing count" "$WANT_RC" "$RC"
 assert_eq "4.10 the claude version check passes against the stub" 1 "$(okl '^ok claude version 2.1.318$')"
-# GAP counts only the two check 7 outcomes a bare main checkout causes: no pin, no pin prefix. It
-# does not count an invalid pin (not an executable file, or an unapproved major), because folding
-# that into GAP would let a broken pin pass 4.6 and 4.8. This block checks the pin only when one
-# is set, and reports nothing when the main checkout holds no pin yet.
 PIN="$(jq -r '.env.CLAUDE_CODE_SHELL // empty' "$H/.claude/settings.json")"
-if [ -n "$PIN" ]; then
-	assert_eq "4.11 the set pin is an executable approved bash" 1 "$(okl "^ok harness bash $PIN ")"
-fi
+assert_eq "4.11 the set pin is an executable approved bash" 1 "$(okl "^ok harness bash ${PIN:-none} ")"
 
 echo "--- 5. the CI step runs this stream's suites on bash 3.2"
 STEP_SUITES="test-brew-sync test-maintenance-check test-install-bashrc test-install-hostkeys test-bootstrap-doctor test-no-stale-refs test-install-fresh-home"

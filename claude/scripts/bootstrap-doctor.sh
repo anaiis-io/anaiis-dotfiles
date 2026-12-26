@@ -116,7 +116,7 @@ fi
 # ---- 3. ~/.claude links -----------------------------------------------------
 root=""
 [ -e "$HOME/anaiis-dotfiles/claude" ] && root="$(phys "$HOME/anaiis-dotfiles/claude")"
-for name in settings.json keybindings.json rules commands skills agents hooks scripts; do
+for name in settings.json keybindings.json rules commands skills agents hooks scripts workflows; do
 	link="$HOME/.claude/$name"
 	if [ ! -L "$link" ]; then
 		if [ -e "$link" ]; then why="not a link"; else why="absent"; fi

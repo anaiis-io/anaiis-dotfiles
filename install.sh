@@ -305,6 +305,7 @@ symlink "$CANONICAL/claude/skills" "$HOME/.claude/skills"
 symlink "$CANONICAL/claude/agents" "$HOME/.claude/agents"
 symlink "$CANONICAL/claude/hooks" "$HOME/.claude/hooks"
 symlink "$CANONICAL/claude/scripts" "$HOME/.claude/scripts"
+symlink "$CANONICAL/claude/workflows" "$HOME/.claude/workflows"
 ensure_local_memory
 
 if [ "$MODE" = "--symlinks-only" ]; then
