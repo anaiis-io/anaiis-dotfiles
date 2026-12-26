@@ -152,8 +152,10 @@ fi
 
 # ---- 4. plugins -------------------------------------------------------------
 # The guard hooks run on python3. Without it, every guarded tool call stops.
-if ! python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+if ! command -v python3 >/dev/null 2>&1; then
 	missing "python3 3.9 or later (the guard hooks need it)" "xcode-select --install"
+elif ! python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+	missing "python3 3.9 or later (the first one on PATH is older or does not start)" "put a newer python3 first on PATH, or run xcode-select --install"
 fi
 settings="$HOME/.claude/settings.json"
 if ! command -v jq >/dev/null 2>&1; then
