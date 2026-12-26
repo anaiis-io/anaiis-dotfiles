@@ -53,6 +53,8 @@ The run reads the file from the commit where the branch starts. A change of the 
 ## When a step fails
 
 - The run returns `failed` with the step and its log. Fix the cause, then start the run again with the same arguments.
+- When `release.deploy` failed, look which parts are live before you start again. The step runs again for every part, from the first one.
+- When a command in `.claude/factory.json` is wrong, commit the fix to `main` first. The run keeps its old base, so it also needs a new one: bring `main` into the branch (rebase before the first push, merge after it), delete the `state.json` of the run, and start again. The commits stay, and the run checks them from the start.
 - A failed test run gets a repair agent first, at most two times.
 - "access token could not be refreshed" in a review log: run `codex logout`, then `codex login`.
 - To look at or change the state by hand, read the header of `lib/run-state.mjs` (`show`, `reset`, `seed`).

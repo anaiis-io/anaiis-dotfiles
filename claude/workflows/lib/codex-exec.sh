@@ -51,7 +51,7 @@ codex_run() {
 	while IFS= read -r p; do
 		case "$p" in
 			"") continue ;;
-			*[!A-Za-z0-9._/-]*)
+			. | .. | */. | */.. | ./* | ../* | */./* | */../* | *[!A-Za-z0-9._/-]*)
 				echo "codex-exec: bad private path $p" | tee "$3" >&2
 				return 1
 				;;

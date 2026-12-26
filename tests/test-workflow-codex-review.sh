@@ -261,6 +261,8 @@ git init -q "$tmp/q\"r"
 (cd "$tmp/q\"r" && . "$LIB/codex-exec.sh" && codex_run "$LIB/codex-review.schema.json" "$tmp/wo/q.json" "$tmp/wo/q.log" </dev/null 2>/dev/null)
 rc=$?
 assert "a git path with a quote stops the run (exit $rc)" test "$rc" -ne 0
+(cd "$tmp/wt" && . "$LIB/codex-exec.sh" && CODEX_PRIVATE=. codex_run "$LIB/codex-review.schema.json" "$tmp/wo/dot.json" "$tmp/wo/dot.log" </dev/null 2>/dev/null)
+assert "a private path of . stops the run, with the reason" bash -c 'grep -q "bad private path" "$0" && test ! -e "$1"' "$tmp/wo/dot.log" "$tmp/rec/dot.args"
 assert "a git path with a quote starts no codex" test ! -e "$tmp/rec/q.args"
 # A carriage return in a git path would break the TOML key just as a quote would.
 crdir="$tmp/c"$'\r'"r"
