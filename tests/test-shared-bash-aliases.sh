@@ -42,6 +42,7 @@ mkdir -p "$TMPD/home"
 
 # Each row: alias | --model value | effort | permission mode. An empty effort means the exported level.
 ROWS=(
+	"claude-sandbox|opusplan||bypassPermissions"
 	"claude-fast|opusplan||bypassPermissions"
 	"claude-turbo|opusplan|xhigh|bypassPermissions"
 	"claude-fable-fast|fable|medium|bypassPermissions"

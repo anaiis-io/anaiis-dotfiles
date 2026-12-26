@@ -62,5 +62,8 @@ EOF
 )" || missing="the probe failed"
 check "settings.json denies each place of the guard" "" "$missing"
 
+places="$(cd "$HOOKS" && python3 -B -c 'import guard; print("\n".join(sorted("~/" + p for p in guard.HOME_PLACES)))')"
+check "the sandbox hides each place of the guard" "$places" "$(jq -r '.sandbox.filesystem.denyRead | sort | .[]' "$REPO_DIR/claude/sandbox.json")"
+
 echo "test-bash-guard: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]
