@@ -83,6 +83,9 @@ start a Agent >/dev/null
 agents 200
 event PostToolUse a Agent
 assert_eq "2.8 the next question counts from the question, not from the end of the agent" ask "$(start b)"
+event PostToolUse b
+event PostToolUse a Agent
+assert_eq "2.9 the late yes to an older question does not replace a newer one" go "$(start c)"
 
 echo "--- 3. The limit"
 session four

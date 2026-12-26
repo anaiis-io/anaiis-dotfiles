@@ -16,18 +16,19 @@ IFS=$'\t' read -r event call session tool transcript < <(
 )
 agents="${transcript%.jsonl}/subagents"
 asked="$agents/.cost-guard-asked"       # one line for each question: the call and the number of agents then
-accepted="$agents/.cost-guard-accepted" # the number of agents at the last question with a yes
+accepted="$agents/.cost-guard-accepted" # the number of agents at each question with a yes; the highest counts
 count="$(find "$agents" -name 'agent-*.jsonl' 2>/dev/null | wc -l | tr -d ' ')"
 
 if [ "$event" = PostToolUse ]; then
 	at="$(awk -F'\t' -v call="$call" '$1 == call { print $2 }' "$asked" 2>/dev/null)"
-	[ -z "$at" ] || echo "$at" >"$accepted"
+	[ -z "$at" ] || echo "$at" >>"$accepted"
 	exit 0
 fi
 
 limit="${COST_GUARD_AGENT_LIMIT:-200}"
 [[ "$limit" =~ ^[1-9][0-9]*$ ]] || limit=200
-[ "$count" -ge "$(($(cat "$accepted" 2>/dev/null || echo 0) + limit))" ] || exit 0
+last="$(sort -n "$accepted" 2>/dev/null | tail -n 1)"
+[ "$count" -ge "$((${last:-0} + limit))" ] || exit 0
 
 printf '%s\t%s\n' "$call" "$count" >>"$asked"
 mkdir -p "$HOME/.claude/logs"
