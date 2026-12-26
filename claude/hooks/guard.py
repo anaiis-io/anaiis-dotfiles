@@ -349,7 +349,7 @@ def why_keep(state, text):
     """The reason why a recursive deletion of this path is refused, or None."""
     places = state.places
     no_copy = "git ignores it, so no copy exists. Delete the one subfolder that you made, by its full name."
-    whole = re.sub(r"(/+(\*|\.)?)+$", "", text) or "/"
+    whole = re.sub(r"(/[*.]?)+$", "", text) or "/"
     if whole == "*":
         whole = "."
     if state.cwd is None and not whole.startswith(("/", "~", "$")):

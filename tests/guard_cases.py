@@ -701,6 +701,7 @@ COMMANDS = [
     ("allow", "a token into a secret store", "gh auth token | gh secret set MY_TOKEN"),
     ("allow", "a new list after a list in the background", "sleep 1 & cd src && rm -rf old"),
     ("allow", "the functions of the shell", "declare -f"),
+    ("allow", "many slashes take no time", "rm -rf src/old" + "/" * 60 + "x"),
 ]
 
 # One command for each entry of a list: "{}" stands for the entry, and "§" for a blank inside it.
