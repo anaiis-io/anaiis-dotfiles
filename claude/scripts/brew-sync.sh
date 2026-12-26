@@ -26,12 +26,23 @@ if [ "$verb" = refresh ]; then
 	STAMP="${XDG_CACHE_HOME:-$HOME/.cache}/brewfile-check.stamp"
 	[ -f "$BREWFILE" ] || exit 0
 	[ -w "${HOMEBREW_PREFIX:-/opt/homebrew}" ] || exit 0
+	mkdir -p "$(dirname "$STAMP")"
+	# Shells that start at the same moment must not all pass the daily check. Only the one that
+	# gets the lock reads and sets the stamp. The system drops the lock when the shell ends or dies.
+	exec 9>"$STAMP.lock"
+	# 75 means that another shell holds it. After any other error (an older macOS), go on without a lock.
+	lockf -s -t 0 9 2>/dev/null || [ $? -ne 75 ] || exit 0
+	mtime=0
 	if [ -f "$STAMP" ]; then
 		mtime="$(stat -c %Y "$STAMP" 2>/dev/null || stat -f %m "$STAMP" 2>/dev/null || echo 0)"
-		[ $(($(date +%s) - mtime)) -gt 86400 ] || exit 0
 	fi
-	mkdir -p "$(dirname "$STAMP")"
-	touch "$STAMP"
+	due=no
+	if [ $(($(date +%s) - mtime)) -gt 86400 ]; then
+		due=yes
+		touch "$STAMP"
+	fi
+	exec 9>&-
+	[ "$due" = yes ] || exit 0
 fi
 
 # merge_dump: append the entries of a fresh `brew bundle dump` whose key is absent from the

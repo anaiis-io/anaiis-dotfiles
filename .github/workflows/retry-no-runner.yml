@@ -1,0 +1,37 @@
+# Starts a test run again when GitHub had no macOS runner for it. Such a run is red, but no test ran.
+# GitHub marks the run as "failure" and its job has runner_id 0. A failed test has a real runner, and
+# a run that a newer commit replaced is "cancelled", so neither one starts again.
+name: retry when no runner came
+
+on:
+  workflow_run:
+    workflows: [tests]
+    types: [completed]
+
+jobs:
+  retry:
+    if: github.event.workflow_run.conclusion == 'failure' && github.event.workflow_run.run_attempt < 6
+    permissions:
+      actions: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ github.event.workflow_run.id }}
+      ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+      BRANCH: ${{ github.event.workflow_run.head_branch }}
+      WORKFLOW: ${{ github.event.workflow_run.workflow_id }}
+    steps:
+      - run: |
+          no_runner="$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs" \
+            --jq '[.jobs[] | select(.conclusion != "success") | .runner_id] | length > 0 and all(. == 0)')"
+          echo "no runner came: $no_runner"
+          [ "$no_runner" = true ] || exit 0
+          sleep 600 # a queue that is full now is often free later
+          # A person can start the run again during the wait. Then this attempt is not the last one.
+          [ "$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq .run_attempt)" = "$ATTEMPT" ] || exit 0
+          # A newer commit has its own run. A rerun of this one would cancel it (concurrency group in tests.yml).
+          newest="$(gh api -X GET "repos/$GH_REPO/actions/workflows/$WORKFLOW/runs" -f branch="$BRANCH" -f per_page=1 --jq '.workflow_runs[0].id')"
+          [ "$newest" = "$RUN_ID" ] || exit 0
+          gh run rerun "$RUN_ID" --failed

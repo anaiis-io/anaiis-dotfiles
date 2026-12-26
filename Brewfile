@@ -81,3 +81,4 @@ brew "openssl@3"
 cask "copilot-cli"
 brew "age"
 brew "libpq", pin: true
+uv "psyche-harness", source: "git+https://github.com/anaiis-io/psyche@v0.3.0" unless ENV["HOMEBREW_NO_PSYCHE"]
