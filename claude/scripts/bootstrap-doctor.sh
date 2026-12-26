@@ -16,7 +16,8 @@
 #
 # In checks 1 and 2 a line that starts with # does not count: the shell never reads it.
 # In check 2 the name must end at .bashrc: a line that sources only .bashrc.local does not count.
-#   4. each enabled plugin has a folder in ~/.claude/plugins/cache/
+#   4. each enabled plugin has a folder in ~/.claude/plugins/cache/, and python3 is
+#      3.9 or later (the guard hooks need it)
 #   5. when gh uses the ssh protocol for github.com, or the origin remote of ~/anaiis-dotfiles is an
 #      SSH URL for github.com, known_hosts holds a github.com key
 #   6. when claude is on PATH, its version is at least 2.1.295 (onFailure support for PreToolUse guards)
@@ -28,7 +29,7 @@
 #  10. the global git user.email is a GitHub noreply address (WARN when it is unset or another address;
 #      the fix shows the address of the signed-in gh user when gh-noreply-address.sh finds one)
 #
-# Tools used: dirname basename readlink grep jq gh git ssh-keygen claude sqlfmt, and the pinned bash (check 7,
+# Tools used: dirname basename readlink grep jq gh git python3 ssh-keygen claude sqlfmt, and the pinned bash (check 7,
 # by absolute path, run once with -c to print its major). Check 10 also runs gh-noreply-address.sh,
 # which uses gh. ssh-keygen reads the passwd home and ignores $HOME, so its call passes -f.
 
@@ -150,6 +151,10 @@ else
 fi
 
 # ---- 4. plugins -------------------------------------------------------------
+# The guard hooks run on python3. Without it, every guarded tool call stops.
+if ! python3 -I -c 'import sys; sys.exit(sys.version_info < (3, 9))' >/dev/null 2>&1; then
+	missing "python3 3.9 or later (the guard hooks need it)" "xcode-select --install"
+fi
 settings="$HOME/.claude/settings.json"
 if ! command -v jq >/dev/null 2>&1; then
 	missing "jq (needed to read the plugin list)" "brew install jq"

@@ -16,7 +16,7 @@ Skills come from plugin marketplaces that `claude/settings.json` registers. This
 
 - macOS on Apple Silicon, with Homebrew in `/opt/homebrew`.
 - Homebrew bash 5. The harness runs on it.
-- `git`, `gh`, `jq`, and Claude Code. The `Brewfile` lists the other tools.
+- `git`, `gh`, `jq`, `python3` (3.9 or later, part of the Xcode Command Line Tools), and Claude Code. The `Brewfile` lists the other tools.
 
 ## Install
 
