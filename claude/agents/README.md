@@ -1,14 +1,10 @@
 # Agents
 
-This directory is wired as `~/.claude/agents/` via a directory-level symlink. Claude Code
-scans it for globally-discoverable named agents.
+`install.sh` links this folder to `~/.claude/agents/`. Claude Code offers each definition in it in every project.
 
-It is currently empty. Agents are intentionally not stored here.
+It holds only the agents of the workflow `module-run` (`factory-*.md`). They exist to start small: a default agent
+loads every rule, every skill description, and every connector tool name, and the workflow starts dozens of agents.
+`claude/workflows/README.md`, section "Agents", says what each part of a definition does.
 
-**Why:** skill-specific agents (code-surgeon, coderabbit-triage, intent-verifier) belong
-to the skill that defines their inputs and outputs. They are governed by plugin versioning
-and live in the plugin cache after install. Placing copies here creates a second source of
-truth that drifts silently.
-
-**When to add something here:** only for a truly cross-skill, cross-project agent whose
-contract is not tied to any specific skill's input format. That does not currently exist.
+**What does not belong here:** an agent of one skill (code-surgeon, coderabbit-triage, intent-verifier). It lives in
+the plugin of that skill, which versions it. A copy here would be a second source of truth that drifts.
