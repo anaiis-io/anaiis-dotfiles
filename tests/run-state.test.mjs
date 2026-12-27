@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
-  STAGE_MODELS, steps, next, mark, loadState, parseArgs, gatePass, gatherFacts, crFindings, severity, view, decided, flags, paths, UsageError, STATE_VERSION, fnv, loadConfig, REVIEW, versionOf, drift,
+  STAGE_MODELS, steps, next, mark, loadState, parseArgs, gatePass, gatherFacts, crFindings, severity, view, decided, flags, paths, UsageError, STATE_VERSION, fnv, loadConfig, REVIEW, versionOf, drift, AGENTS,
 } from '../claude/workflows/lib/run-state.mjs'
 
 // A scratch directory that the test removes when it ends.
@@ -722,9 +722,9 @@ test('CLI: a mark with the name of a later step is refused and records nothing',
 
 // A copy of the workflow that a test can change, in a git repo, and a project repo beside it.
 const copyOf = (t) => {
-  const dir = scratch(t, 'run-state-version-'), wf = join(dir, 'wf'), repo = join(dir, 'repo')
-  cpSync(dirname(dirname(CORE)), wf, { recursive: true })
-  const git = (...x) => execFileSync('git', ['-C', wf, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.hooksPath=/dev/null', ...x], { encoding: 'utf8', stdio: 'pipe' }).trim()
+  const dir = scratch(t, 'run-state-version-'), top = join(dir, 'claude'), wf = join(top, 'workflows'), repo = join(dir, 'repo')
+  for (const x of ['workflows', 'agents']) cpSync(join(dirname(dirname(dirname(CORE))), x), join(top, x), { recursive: true })
+  const git = (...x) => execFileSync('git', ['-C', top, '-c', 'user.name=t', '-c', 'user.email=t@example.com', '-c', 'core.hooksPath=/dev/null', ...x], { encoding: 'utf8', stdio: 'pipe' }).trim()
   git('init', '-q'); git('add', '.'); git('commit', '-q', '-m', 'one')
   mkdirSync(repo); repoAt(repo)
   return { wf, repo, git }
@@ -734,9 +734,10 @@ test('version: each file that runs counts, also with no commit; the guide, a hid
   const { wf, git } = copyOf(t), one = versionOf(wf)
   assert.match(one.commit, /^[0-9a-f]{7,}$/)
   writeFileSync(join(wf, 'lib/.DS_Store'), 'x'); appendFileSync(join(wf, 'README.md'), 'x')
-  git('add', 'README.md'); git('commit', '-q', '-m', 'guide')
+  appendFileSync(join(wf, '../agents/README.md'), 'x')
+  git('add', '.'); git('commit', '-q', '-m', 'guide')
   assert.equal(versionOf(wf).hash, one.hash, 'planted: a run stops for a change that runs nothing')
-  for (const f of ['module-run.js', 'module-review.js', 'lib/gate.sh', 'lib/run-state.mjs', 'lib/codex-review.schema.json']) {
+  for (const f of ['module-run.js', 'module-review.js', 'lib/gate.sh', 'lib/run-state.mjs', 'lib/codex-review.schema.json', ...AGENTS]) {
     const text = readFileSync(join(wf, f), 'utf8')
     appendFileSync(join(wf, f), '\n')
     const now = versionOf(wf)

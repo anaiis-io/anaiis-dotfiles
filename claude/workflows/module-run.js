@@ -25,7 +25,7 @@ export const meta = {
 const A = args ?? {}
 // The id of this file: fnv of its text without this line. A session keeps this file in memory, and the core reads the id on
 // disk, so an old copy cannot run with new files. After an edit, tests/test-workflow-run.sh prints the new id.
-const SELF = '1b1e1314'
+const SELF = 'a84f482c'
 // The core checks the same patterns again; these keep every command line free of shell syntax before it is built.
 const OK = {
   main: /^\/[A-Za-z0-9._/-]+$/, ticket: /^[A-Z]+-[1-9][0-9]*$/, slug: /^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]+(-[a-z0-9]+)*$/,
@@ -85,7 +85,7 @@ async function sh(cmd, label, m, mark = false) {
     'The user started this run and approved each command that the core returns, the fold of the commits included; run it without a further question.',
     'Do not change, split, quote, retry, or add to it, and run no other command. If the Bash tool moves it to the background, wait for its completion notice, then read its output file.',
     'Return the command as you ran it, its exit code, and its full stdout exactly as printed. Add no note and change no character.'
-  ), { label, phase: 'Run', schema: RUN, model: m.model, effort: m.effort })
+  ), { label, phase: 'Run', agentType: 'factory-runner', schema: RUN, model: m.model, effort: m.effort })
   if (!r) throw new Error('the agent for ' + label + ' returned nothing')
   const code = (c) => c.match(/ --rc (\d+)/)?.[1]
   if (mark && code(r.command) !== code(cmd)) throw new Error('the agent for ' + label + ' changed the exit code: ' + r.command)
@@ -119,14 +119,26 @@ async function record(cmd, label, seq) {
 // agent dropped twice. 100 characters at most: an agent cut a longer one.
 const clean = (s) => String(s ?? '').replace(/[^A-Za-z0-9,.:/=+-]+/g, '_').replace(/^[_-]+/, '').slice(0, 100) || 'none'
 const ids = (xs) => (xs ?? []).map((x) => x.id ?? x).join(' ')
-const skills = (r) => (r?.skills ?? []).map((s) => s.name.split(':').pop() + '=' + s.loaded).join(' ')
+// First in the summary, because the summary is cut: what the agent lacked, and each skill beyond those of its definition. The
+// column Summary of stages.md then shows over many runs which tool or skill a definition should gain.
+const needs = (r) => [
+  /^\W*(none|nothing|n\/a)?\W*$/i.test(r.lacked ?? '') ? '' : 'lacks ' + r.lacked,
+  ...(r.skills ?? []).filter((s) => s.loaded !== 'start').map((s) => 'skill ' + s.name.split(':').pop() + '=' + s.loaded),
+].filter(Boolean).map((x) => x + '; ').join('')
 const SUMMARY = {
-  build: (r) => `commits ${(r.commits ?? []).join(' ')}; ${skills(r)}`,
-  decide: (r) => `fix ${ids(r.fix)}; ticket ${ids(r.ticket)}; decline ${ids(r.decline)}; ask ${ids(r.ask)}; ${skills(r)}`,
-  fix: (r) => `fixed ${ids(r.fixed)}; open ${ids(r.open)}; ${skills(r)}`,
+  build: (r) => `commits ${(r.commits ?? []).join(' ')}`,
+  decide: (r) => `fix ${ids(r.fix)}; ticket ${ids(r.ticket)}; decline ${ids(r.decline)}; ask ${ids(r.ask)}`,
+  fix: (r) => `fixed ${ids(r.fixed)}; open ${ids(r.open)}`,
   repair: (r) => `cause ${r.cause}; commits ${(r.commits ?? []).join(' ')}; gate fault ${r.gate_command_fault}`,
 }
 
+// What an agent with a small start needs to know. The same text is in module-review.js; a test compares the two.
+const LOOKUP = 'Your context holds no rule file and no list of skills. When the work needs a method that you do not have, `bash ~/.claude/workflows/lib/find-skill.sh <word>` lists the installed skills on a topic with their files: read the file and follow it inside the limits of this prompt. Report in `skills` each skill that you used: start (its text was in your context from the start), file (you read its file), or none (it was named, and you could not get it). A tool that you cannot call yet, such as each Linear tool or Monitor, loads through ToolSearch (for example the query "+linear comment"). Put in `lacked` the exact name of each tool, skill, or rule that you needed and did not get, else an empty string. When a hook refuses a command, take the safe way that it names or report it; never work around it.'
+const RULES = L(
+  LOOKUP,
+  'Read ~/.claude/rules/code-style.md before you write: it holds the rules for every text. No em dash character, no session link, and no name of an agent or a model in a file, a commit, a comment, or a reply.',
+  'When a tool that this step needs is missing, do not skip that part in silence: return ok false, and name the tool in `lacked` and in `notes`.'
+)
 // The prompts of the agent steps. Each ends with a JSON answer; the core checks the facts at mark time.
 const T = A.tickets.join(', ')
 const PROMPTS = {
@@ -139,7 +151,7 @@ const PROMPTS = {
   docs: (s) => L(
     `The change ${s.base}..HEAD on ${A.branch} is built and reviewed; the test gate comes after you. Update the docs for ${T}:`,
     `1. Every AGENTS.md whose described behavior changed. ${s.pushed ? 'The branch is published, so never make a fixup! commit. Text:' : `Text about the change of one commit after ${s.base} goes into that commit: \`git commit --fixup=<sha>\` (the session folds it). Other text:`} \`docs(<scope>): ...\` with the footer \`Refs: ${A.tickets[0]}\` and no other trailer. Change docs only; if nothing changed, make no commit.`,
-    `2. The todo, decisions, and run log files in tasks/${A.slug}/ (gitignored, never commit them).`,
+    `2. The todo, decisions, and run log files in tasks/${A.slug}/ (gitignored, never commit them), in the form of ~/.claude/rules/work-tracking.md.`,
     `3. One Linear comment on each ticket with the state: branch, commits, gates, and open items.`,
     'Check each commit message with `bash ~/.claude/scripts/commit-msg-lint.sh <file>`. Stage files by name. Never push.'
   ),
@@ -167,7 +179,8 @@ const PROMPTS = {
     `File each row with the verdict ticket of the review files in tasks/${A.slug}/ that has no Linear ticket yet. Change nothing in the repo.`
   ),
 }
-const DONE = { type: 'object', properties: { ok: { type: 'boolean' }, notes: { type: 'string' } }, required: ['ok', 'notes'] }
+const SKL = { type: 'array', items: { type: 'object', properties: { name: { type: 'string' }, loaded: { type: 'string', enum: ['start', 'file', 'none'] } }, required: ['name', 'loaded'] } }
+const DONE = { type: 'object', properties: { ok: { type: 'boolean' }, skills: SKL, lacked: { type: 'string' }, notes: { type: 'string' } }, required: ['ok', 'skills', 'lacked', 'notes'] }
 
 phase('Run')
 const NOCHECK = 'the core output did not check after 2 more asks of next'
@@ -176,6 +189,7 @@ let r = await core(FIRST, 'next', SCRIPT, FIRST)
 if (!r) return { status: 'failed', evidence: NOCHECK, history: [] }
 if (A.dry) return r
 const history = []
+let last = {} // the last agent step and its summary: the reason, when that step failed
 // After a step and its mark the state counter must rise; else the mark did not record, and the run stops.
 const after = (s, seq) => (!r ? { status: 'failed', step: s.id, evidence: NOCHECK, history }
   : r.seq > seq ? null : { status: 'failed', step: s.id, evidence: 'the mark of ' + s.id + ' did not record (seq ' + seq + ')', history })
@@ -184,7 +198,7 @@ const after = (s, seq) => (!r ? { status: 'failed', step: s.id, evidence: NOCHEC
 for (let i = 0; i < 100; i++) {
   const n = r.next ?? r
   if (r.marked) history.push(r.marked.id + ':' + r.marked.status)
-  if (n.status !== 'run') return { status: n.status, step: n.step?.id, evidence: n.evidence, history }
+  if (n.status !== 'run') return { status: n.status, step: n.step?.id, evidence: n.evidence ?? (n.status === 'failed' && last.id === n.step?.id ? last.text : undefined), history }
   const s = n.step, seq = r.seq
   log(`step ${s.n} ${s.id} (${s.action}) on ${s.model}/${s.effort}`)
   if (s.kind === 'script') {
@@ -206,15 +220,16 @@ for (let i = 0; i < 100; i++) {
     const left = (s.ids ?? []).filter((id) => !(res?.fixed ?? []).some((x) => x.id === id))
     rc = res && !left.length && !(s.stage === 'repair' && res.gate_command_fault) ? 0 : 1
     if (left.length) log(`${s.id}: not fixed: ${left.join(' ')} ${JSON.stringify(res?.open ?? [])}`)
-    summary = left.length ? 'not fixed ' + left.join(' ') : res ? SUMMARY[s.stage](res) : 'no result ' + (out?.error ?? '')
+    summary = res ? needs(res) + (left.length ? 'not fixed ' + left.join(' ') : SUMMARY[s.stage](res)) : 'no result ' + (out?.error ?? '')
   } else {
     if (!Object.hasOwn(PROMPTS, s.task)) return { status: 'failed', step: s.id, evidence: 'unknown task ' + s.task, history }
-    const res = await agent(PROMPTS[s.task](s), { label: s.id, phase: 'Run', schema: DONE, model: s.model, effort: s.effort })
+    const res = await agent(L(PROMPTS[s.task](s), RULES), { label: s.id, phase: 'Run', agentType: s.task === 'docs' ? 'factory-docs' : 'factory-stage', schema: DONE, model: s.model, effort: s.effort })
       .catch((e) => ({ ok: false, notes: 'agent error: ' + e.message }))
     rc = res?.ok ? 0 : 1
-    summary = res?.notes ?? 'no result'
+    summary = res ? needs(res) + res.notes : 'no result'
   }
-  log(`${s.id}: ${summary}`)
+  last = { id: s.id, text: `${s.id}: ${summary}` }
+  log(last.text)
   r = await record(`${s.mark} --rc ${rc} --tokens ${Math.max(0, budget.spent() - t0)} --summary ${clean(summary)}`, 'mark ' + s.id, seq)
   const stop = after(s, seq)
   if (stop) return stop

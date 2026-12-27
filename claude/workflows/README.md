@@ -27,7 +27,7 @@ Ask Claude: "Run module-run for ABC-12". Claude starts the workflow with these a
 
 ## One version for each run
 
-A run keeps the version of the workflow that it started with. The version is a hash of the files that run, so an edit with no commit counts too.
+A run keeps the version of the workflow that it started with. The version is a hash of the files that run and of the agent definitions, so an edit with no commit counts too.
 
 - When a file changes or goes away during a run, the step in progress ends and is recorded. Then the run stops, before the next step.
 - To go on with the new version, start the run again with `approve: ["update"]`, or `["merge", "update"]` at the merge. To go on with the old version, put the old files back and start the run again.
@@ -59,6 +59,28 @@ Each command is one line of shell with no single quote. These words are filled i
 
 The run reads the file from the commit where the branch starts. A change of the file counts from the next run on.
 
+## Agents
+
+Each agent starts with only what its step needs. The definitions are `claude/agents/factory-*.md`, which `install.sh` links to `~/.claude/agents`. First call, measured on 2026-12-26 with Claude Code 2.1.356:
+
+| Agent | Steps | Skills from the start | Tokens |
+|---|---|---|---|
+| Default agent | none (every step used it before) | none | 87,000 to 108,000 |
+| `factory-runner` | each command | none | 6,000 |
+| `factory-stage` | brief, PR text, replies, close | none | 11,000 |
+| `factory-docs` | docs | `documentation-and-adrs` | 14,000 |
+| `factory-repair` | repair | `debugging-and-error-recovery` | 14,000 |
+| `factory-fix` | fix | `test-driven-development` | 17,000 |
+| `factory-decide` | decide | `code-review-and-quality` | 18,000 |
+| `factory-build` | build | `incremental-implementation`, `test-driven-development` | 20,000 |
+
+The prompt of a build, fix, repair, or decide stage adds up to 3,000 tokens.
+
+- **Rules:** `omitClaudeMd` leaves out the global rules and each `AGENTS.md`. The prompt names the rule files that the stage must read. The hooks still run in every agent.
+- **Skills:** `skills:` loads the text of a skill before the first step. No stage has the Skill tool, because it brings the description of every installed skill (22,000 tokens). When the work needs another skill, the agent finds its file with `lib/find-skill.sh <word>`. A new or removed skill needs no edit here.
+- **Linear:** `mcp__claude_ai_Linear__*` with `ToolSearch` gives the names of all Linear tools (4,000 tokens), and the agent loads the one it needs. Without `ToolSearch`, all of them load in full (244,000 tokens). No tool is named, so a renamed tool breaks nothing.
+- **What was missing:** Claude Code drops an unknown tool or skill of a definition with no warning. Therefore each agent reports what it lacked and each skill that it looked up. Both open the column Summary of `stages.md`. When one name returns over several runs, add it to the definition. A brief, docs, PR, reply, or close step that lacks a tool fails, and the run names the tool.
+
 ## When a step fails
 
 - The run returns `failed` with the step and its log. Fix the cause, then start the run again with the same arguments.
@@ -79,3 +101,5 @@ The run reads the file from the commit where the branch starts. A change of the 
 | `lib/fold.sh` | Puts each correction into the commit that it corrects, before the first push |
 | `lib/codex-review.sh`, `lib/codex-exec.sh` | The review by Codex, which can only read |
 | `lib/clean-env.sh` | Keeps tokens away from the scripts |
+| `lib/find-skill.sh` | Finds an installed skill by a word |
+| `../agents/factory-*.md` | The tools and the skills of each agent |
