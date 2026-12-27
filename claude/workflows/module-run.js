@@ -1,7 +1,7 @@
 export const meta = {
   name: 'module-run',
   description: 'Drive one branch and one PR through every step of a module: the core lib/run-state.mjs decides each step; this script runs it. Works in each repo that has .claude/factory.json.',
-  whenToUse: 'To build, review, publish, merge, and deploy a module for one Linear ticket or several, or to resume such a run. It waits for CodeRabbit by itself and stops once, at the merge gate (returns waiting); rerun with approve ["merge"].',
+  whenToUse: 'To build, review, publish, merge, and deploy a module for one Linear ticket or several, or to resume such a run. It waits for CodeRabbit by itself and stops twice (returns waiting): before the PR, when every check passed, and before the merge; rerun with the approval that it names.',
   phases: [
     { title: 'Run', detail: 'one step per iteration: script, Claude stage, PM agent, or gate' },
   ],
@@ -16,7 +16,8 @@ export const meta = {
 //               parts in the order of the release
 //   ticket_type feat, fix, and so on (the PR title); scope: the commit scope (default: the first part)
 //   base        optional: the base commit (default: main HEAD at the first run, kept in the state file)
-//   approve     optional: what the user cleared: "merge", and "update" to go on after a change of the workflow
+//   approve     optional: what the user cleared: "pr@<commit>" (the commit that the user read), "merge", and "update" to go on
+//               after a change of the workflow
 //   prod        optional, default true: deploy to production after the merge
 //   dry         optional: list the remaining steps and their commands; run nothing
 // The core holds the step order, the done checks, and the state file. This script only runs
@@ -25,7 +26,7 @@ export const meta = {
 const A = args ?? {}
 // The id of this file: fnv of its text without this line. A session keeps this file in memory, and the core reads the id on
 // disk, so an old copy cannot run with new files. After an edit, tests/test-workflow-run.sh prints the new id.
-const SELF = 'a84f482c'
+const SELF = '2dbe299f'
 // The core checks the same patterns again; these keep every command line free of shell syntax before it is built.
 const OK = {
   main: /^\/[A-Za-z0-9._/-]+$/, ticket: /^[A-Z]+-[1-9][0-9]*$/, slug: /^[0-9]{4}-[0-9]{2}-[0-9]{2}-[a-z0-9]+(-[a-z0-9]+)*$/,
@@ -43,7 +44,7 @@ if (A.parts !== undefined && (!list(A.parts).length || !A.parts.every((w) => typ
 if (typeof A.ticket_type !== 'string' || !OK.type.test(A.ticket_type)) bad('ticket_type')
 if (typeof scope !== 'string' || !OK.scope.test(scope)) bad('scope')
 if (A.base !== undefined && (typeof A.base !== 'string' || !OK.sha.test(A.base))) bad('base')
-if (A.approve !== undefined && (!Array.isArray(A.approve) || !A.approve.every((g) => ['merge', 'update'].includes(g)))) bad('approve')
+if (A.approve !== undefined && (!Array.isArray(A.approve) || !A.approve.every((g) => /^(merge|update|pr@[0-9a-f]{7,40})$/.test(g)))) bad('approve')
 if (A.dry !== undefined && typeof A.dry !== 'boolean') bad('dry')
 if (A.prod !== undefined && typeof A.prod !== 'boolean') bad('prod')
 
