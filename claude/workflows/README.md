@@ -103,7 +103,7 @@ The prompt of a build, fix, repair, or decide stage adds up to 3,000 tokens.
 
 ## When a step fails
 
-- The run returns `failed` with the step and its log. Fix the cause, then start the run again with the same arguments.
+- The run returns `failed` with the step and its log. Fix the cause, commit the fix as a `fixup!` commit when it corrects a commit, then start the run again with the same arguments. The run folds the correction before it tests each commit. CodeRabbit does not read this fix before the PR.
 - When `release.deploy` failed, look which parts are live before you start again. The step runs again for every part, from the first one.
 - When a command in `.claude/factory.json` is wrong, commit the fix to `main` first. The run keeps its old base, so it also needs a new one: bring `main` into the branch (rebase before the first push, merge after it), delete the `state.json` of the run, and start again. The commits stay, and the run checks them from the start.
 - A failed test run gets a repair agent first, at most two times.

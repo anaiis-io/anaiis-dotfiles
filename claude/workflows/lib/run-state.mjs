@@ -211,6 +211,7 @@ const noFix = (text) => { const v = listOf(text, 'verdicts'); return !!v && v.ev
 const empty = (text) => listOf(text, 'findings')?.length === 0
 // The commits that wait for the fold: each one corrects another commit of the branch.
 const corrections = (f) => f.commits.filter((c) => /^(fixup|squash|amend)! /.test(c.subject))
+const UNFOLDED = 'a correction waits for the fold'
 
 // The ordered steps. The list is the same for one ticket or several; only the args differ.
 // Kinds: script (one exact command), claude (module-review stage), agent (a prompt of module-run.js), gate (human).
@@ -315,11 +316,15 @@ export function next(st, f, a) {
   const last = lastMarked(st)
   for (const s of steps(a)) {
     const r = st.steps[s.id]
+    // A correction of the session after a failed step: the gate tests each commit, and a repo can refuse the title of a
+    // correction. So the fold comes first. CodeRabbit does not read it here: it reads the PR.
+    const unfolded = s.perCommit && st.steps.fold && corrections(f).length > 0
     if (r?.status === 'done') {
       // Stale: the last recorded step is a gate command, and the tree changed since (a commit outside the run).
-      if (s.headBound && last === s.id && f.tree && r.tree && r.tree !== f.tree) return { status: 'run', step: s, action: 'run', stale: true }
+      if (s.headBound && last === s.id && f.tree && r.tree && r.tree !== f.tree) return unfolded ? { status: 'again', step: s, from: 'fold', evidence: UNFOLDED } : { status: 'run', step: s, action: 'run', stale: true }
       continue
     }
+    if (unfolded && !r?.stop) return { status: 'again', step: s, from: 'fold', evidence: UNFOLDED }
     // Skip first, so a gate with nothing to review (round 2 after a round 1 without a push) does not wait.
     if (!r && s.skip?.(f, st)) return { status: 'auto', step: s, evidence: 'skipped: nothing to do', skipped: true }
     if (!r && s.adopt && s.done(f, st)) return { status: 'auto', step: s, evidence: 'already there' }
