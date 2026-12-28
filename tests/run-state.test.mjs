@@ -268,6 +268,20 @@ test('the fold runs only for a correction, and no push or merge sends one', () =
   }
 })
 
+test('a correction after a failed step is folded before the gate of every commit', () => {
+  const a = A(), open = { commits: [{ sha: 'a'.repeat(40), subject: 'feat(a): a' }, { sha: 'b'.repeat(40), subject: 'fixup! feat(a): a' }] }
+  const to = (st, x) => { const n = next(st, F(x), a); return [n.status, n.step.id, n.from] }
+  // The preview failed, its record is dropped at the resume, and the session committed a correction.
+  assert.deepEqual(to(upTo(a, 'e2e'), { ...open, tree: 't2' }), ['again', 'final', 'fold'], 'planted: the gate tests a fixup! commit, and a repo that checks its titles refuses it')
+  // The gate itself failed, and its record is dropped at the resume.
+  assert.deepEqual(to(upTo(a, 'final'), open), ['again', 'final', 'fold'], 'planted: the same after a failed gate')
+  assert.deepEqual(to(upTo(a, 'e2e'), { tree: 't2' }), ['run', 'final', undefined], 'a normal commit needs no fold')
+  const stopped = upTo(a, 'final')
+  stopped.steps.final = { status: 'failed', stop: true, tries: 1, repaired: 1, seq: 40 }
+  assert.equal(to(stopped, open)[0], 'failed', 'planted: a failed repair starts the fold again')
+  assert.equal(to(upTo(a, 'fold'), open)[0], 'run', 'the fold itself runs once')
+})
+
 test('a Claude stage learns whether the branch is published', () => {
   const a = A(), step = (id) => steps(a).find((s) => s.id === id), up = F({ pushed: true })
   assert.deepEqual([view(step('fix'), 'run', a, F()).pushed, view(step('final'), 'repair', a, F()).pushed], [false, false])
