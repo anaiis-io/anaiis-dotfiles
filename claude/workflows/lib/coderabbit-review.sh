@@ -53,10 +53,11 @@ if [ "${remaining:-}" = 0 ]; then
 fi
 echo "coderabbit: ${remaining:-an unknown number} of ${limit:-the} included reviews left before this one"
 
-# The CLI says that a review can take up to 15 minutes.
-(cd "$tmp/repo" && timeout -k 10 1800 coderabbit review --agent --deep --fresh --committed --base-commit "$base" </dev/null) >"$out.raw" 2>"$out.log"
+# The CLI says that a review can take up to 15 minutes. perl, because macOS 26 has no timeout command: its alarm outlives exec
+# and ends the review with SIGALRM (128 + 14).
+(cd "$tmp/repo" && perl -e 'alarm shift; exec @ARGV' 1800 coderabbit review --agent --deep --fresh --committed --base-commit "$base" </dev/null) >"$out.raw" 2>"$out.log"
 rc=$?
-[ "$rc" -ne 124 ] || failed "no result after 30 minutes"
+[ "$rc" -ne 142 ] || failed "no result after 30 minutes"
 # An error record can come with exit 0.
 why="$(jq -rs '[.[] | select(.type == "error") | .message // .errorType // "error"] | join("; ")' "$out.raw" 2>/dev/null)" || failed "the output is not JSON lines, exit $rc"
 [ -z "$why" ] || failed "$why"

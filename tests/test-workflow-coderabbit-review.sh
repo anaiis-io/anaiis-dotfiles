@@ -21,6 +21,7 @@ git ls-files -o >"$rec/untracked"
 git ls-files >"$rec/tracked"
 git remote get-url origin >"$rec/origin"
 git rev-parse HEAD >"$rec/head"
+[ ! -e "$rec/hang" ] || kill -ALRM "$$"
 cat "$rec/reply"
 [ ! -e "$rec/move" ] || git -C "$(cat "$rec/move")" commit -q --allow-empty -m "a commit during the review"
 exit "$(cat "$rec/code")"
@@ -93,6 +94,9 @@ bad "a finding with no text" "no file or no text" 0 "$(
 	complete 1
 )"
 
+touch "$tmp/rec/hang"
+bad "a review that does not end" "no result after 30 minutes" 0 "$(complete 0)"
+rm "$tmp/rec/hang"
 echo "$repo" >"$tmp/rec/move"
 bad "a commit during the review" "the branch changed" 0 "$(complete 0)"
 rm "$tmp/rec/move"
