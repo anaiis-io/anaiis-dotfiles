@@ -41,6 +41,8 @@ tmp="$(mktemp -d)" || exit 1
 trap 'rm -rf "$tmp"' EXIT
 # The branch only, as commits: the clone gets no hook and no setting of this checkout.
 git clone -q --no-hardlinks --single-branch --branch "$branch" "file://$PWD" "$tmp/repo" || exit 1
+# The branch can move before the clone reads it; the review is of the commit that was checked above.
+git -C "$tmp/repo" reset -q --hard "$head" || exit 1
 # CodeRabbit finds the plan and its limits by the remote.
 if url="$(git remote get-url origin 2>/dev/null)"; then git -C "$tmp/repo" remote set-url origin "$url"; fi
 
