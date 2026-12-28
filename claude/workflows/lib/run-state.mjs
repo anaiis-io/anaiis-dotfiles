@@ -20,7 +20,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 // A state file of an earlier version belongs to a run of an older step list.
-export const STATE_VERSION = 4
+export const STATE_VERSION = 5
 // ~/.claude/workflows links to the dotfiles. The shell of each command expands the ~.
 export const LIB = '~/.claude/workflows/lib'
 export const CORE = 'node ' + LIB + '/run-state.mjs'
@@ -77,7 +77,8 @@ const RE = {
   type: /^(feat|fix|perf|build|chore|ci|docs|style|refactor|test|revert)$/,
   main: /^\/[A-Za-z0-9._/-]+$/,
 }
-const GATES = ['merge', 'update']
+// pr@<commit>: the approval of the PR names the commit that the owner read, so it cannot be given in advance.
+const GATE = /^(merge|update|pr@[0-9a-f]{7,40})$/
 const KEYS = ['main', 'tickets', 'slug', 'branch', 'project', 'parts', 'type', 'scope', 'prod', 'base', 'approve', 'dry', 'resume', 'repair', 'skip', 'step', 'rc', 'tokens', 'summary', 'evidence', 'round', 'self']
 
 // The run flags, in the one form that every command line uses. Values hold only safe characters (checked below),
@@ -151,7 +152,7 @@ export function parseArgs(argv) {
   if (!RE.scope.test(a.scope ?? '')) bad('scope')
   if (!['0', '1', undefined].includes(o.prod)) bad('prod')
   if (a.base !== undefined && !RE.sha.test(a.base)) bad('base')
-  if (!a.approve.every((g) => GATES.includes(g))) bad('approve')
+  if (!a.approve.every((g) => GATE.test(g))) bad('approve')
   if (a.self !== undefined && !RE.self.test(a.self)) bad('self')
   const opts = { cmd: undefined, dry: !!o.dry, resume: !!o.resume, repair: !!o.repair, skip: !!o.skip, step: o.step, evidence: o.evidence, summary: o.summary }
   if (o.rc !== undefined) { if (!/^[0-9]+$/.test(o.rc)) bad('rc'); opts.rc = Number(o.rc) }
@@ -168,7 +169,7 @@ export function paths(a) {
     logs, state: task + '/runs/' + a.branch + '/state.json', brief: task + '/brief-' + l + '.md',
     review: task + '/review-' + l + '.md', crReview: (r) => task + '/review-' + l + '-cr' + r + '.md',
     findings: (r) => logs + '/cr' + r + '/findings.json', verdicts: (r) => logs + (r ? '/cr' + r : '/review') + '/verdicts.json', out: (n) => logs + '/' + n + '.out',
-    runlog: logs + '/run.md', stages: logs + '/stages.md', prTitle: logs + '/pr-title.txt', prBody: logs + '/pr-body.md',
+    local: logs + '/local/findings.json', localVerdicts: logs + '/local/verdicts.json', runlog: logs + '/run.md', stages: logs + '/stages.md', prTitle: logs + '/pr-title.txt', prBody: logs + '/pr-body.md',
   }
 }
 
@@ -206,6 +207,8 @@ export function decided(texts, verdicts) {
 // Nothing to fix: the verdicts parse and none is "fix". A missing or broken file is not "nothing".
 const toFix = (text) => (listOf(text, 'verdicts') ?? []).filter((x) => x?.verdict === 'fix').map((x) => x.id)
 const noFix = (text) => { const v = listOf(text, 'verdicts'); return !!v && v.every((x) => x?.verdict !== 'fix') }
+// No finding: only a findings file that parses and is empty means nothing to fix or reply to.
+const empty = (text) => listOf(text, 'findings')?.length === 0
 // The commits that wait for the fold: each one corrects another commit of the branch.
 const corrections = (f) => f.commits.filter((c) => /^(fixup|squash|amend)! /.test(c.subject))
 
@@ -217,6 +220,8 @@ const corrections = (f) => f.commits.filter((c) => /^(fixup|squash|amend)! /.tes
 // writer adds meanwhile does not leave with it. It sends only the tree of the last gate command that passed, and no unfolded correction
 // (the gated rules of next).
 // perCommit: a gate that tests each commit; its PASS holds only for the commits it saw, so a new HEAD reruns it.
+// recheck: a commit after the last gate sends the run back to the step `local`, so every check before the PR sees it.
+// The same tree (only messages changed) goes back to the fold: CodeRabbit has read that code, and its reviews are few.
 // live: a check of the preview; it is no suite run, so it proves no tree for a push. retry: how often a step that
 // failed runs again with no repair. adopt: a step whose fact holds already (the session did it by hand) does not run.
 export function steps(a) {
@@ -236,8 +241,7 @@ export function steps(a) {
   const round = (r, n) => {
     const idle = (f, st) => r === 2 && st.steps['cr1-push']?.skipped === true
     const or = (g) => (f, st) => idle(f, st) || g(f, st)
-    // Only a findings file that parses and is empty means nothing to fix or reply to.
-    const none = (f) => { const x = json(f.files[P.findings(r)]); return Array.isArray(x?.findings) && x.findings.length === 0 }
+    const none = (f) => empty(f.files[P.findings(r)])
     const quiet = (f) => noFix(f.files[P.verdicts(r)])
     return [
       // The run waits by itself: the PR is ready for review, and CodeRabbit starts on each push. Only the
@@ -262,33 +266,40 @@ export function steps(a) {
     { n: 4, id: 'review', kind: 'script', cmd: `bash ${LIB}/codex-review.sh ${P.logs}/review ${P.brief} ${LENSES.join(' ')} > ${P.out('review')} 2>&1`, log: P.out('review'), done: has(...lenses) },
     { n: 5, id: 'decide', kind: 'claude', stage: 'decide', inputs: lenses, verdicts: P.verdicts(0), review: P.review, done: (f) => decided(lenses.map((p) => f.files[p]), f.files[P.verdicts(0)]) },
     { n: 5, id: 'fix', kind: 'claude', stage: 'fix', inputs: lenses, verdicts: P.verdicts(0), ids: (f) => toFix(f.files[P.verdicts(0)]), review: P.review, skip: (f) => noFix(f.files[P.verdicts(0)]) },
+    // CodeRabbit reads the code before the PR too, after the fixes of the first round, so its findings make no commit on the PR.
+    { n: 6, id: 'local', kind: 'script', cmd: `bash ${LIB}/coderabbit-review.sh ${a.base} ${P.local} > ${P.out('local')} 2>&1`, log: P.out('local'), retry: 2, done: has(P.local) },
+    { n: 6, id: 'local-decide', kind: 'claude', stage: 'decide', inputs: [P.local], verdicts: P.localVerdicts, review: P.review, skip: (f) => empty(f.files[P.local]), done: (f) => decided([f.files[P.local]], f.files[P.localVerdicts]) },
+    { n: 6, id: 'local-fix', kind: 'claude', stage: 'fix', inputs: [P.local], verdicts: P.localVerdicts, ids: (f) => toFix(f.files[P.localVerdicts]), review: P.review, skip: (f) => empty(f.files[P.local]) || noFix(f.files[P.localVerdicts]) },
     // Before the fold, so the docs commits pass the same gate as the code.
-    { n: 6, id: 'docs', kind: 'agent', stage: 'docs', task: 'docs' },
+    { n: 7, id: 'docs', kind: 'agent', stage: 'docs', task: 'docs' },
     // The commits of the build stage stay; only a correction goes into its owner.
-    { n: 7, id: 'fold', kind: 'script', cmd: `bash ${LIB}/fold.sh ${a.base} > ${P.out('fold')} 2>&1`, log: P.out('fold'), skip: (f) => !corrections(f).length, done: (f) => !corrections(f).length },
+    { n: 8, id: 'fold', kind: 'script', cmd: `bash ${LIB}/fold.sh ${a.base} > ${P.out('fold')} 2>&1`, log: P.out('fold'), skip: (f) => !corrections(f).length, done: (f) => !corrections(f).length },
     // A repair is a correction too, so the fold runs again.
-    { n: 8, id: 'final', kind: 'script', cmd: gate('final', false), log: P.out('final'), repair: true, headBound: true, perCommit: true, onRepair: ['fold'], done: (f) => gatePass(f.files[P.out('final')], { commits: f.commits.map((c) => c.sha) }) },
+    { n: 9, id: 'final', kind: 'script', cmd: gate('final', false), log: P.out('final'), repair: true, headBound: true, perCommit: true, onRepair: ['fold'], done: (f) => gatePass(f.files[P.out('final')], { commits: f.commits.map((c) => c.sha) }) },
     // After the gate, so a preview needs no second test run. Its output ends like the output of the gate (README.md).
-    ...(c.preview ? [{ n: 9, id: 'e2e', kind: 'script', cmd: `${fill(c.preview, P.logs + '/e2e')} > ${P.out('e2e')} 2>&1`, log: P.out('e2e'), headBound: true, live: true, done: atHead('e2e') }] : []),
-    { n: 10, id: 'pr-body', kind: 'agent', stage: 'pm', task: 'pr', done: has(P.prTitle, P.prBody) },
+    ...(c.preview ? [{ n: 10, id: 'e2e', kind: 'script', cmd: `${fill(c.preview, P.logs + '/e2e')} > ${P.out('e2e')} 2>&1`, log: P.out('e2e'), headBound: true, live: true, done: atHead('e2e') }] : []),
+    { n: 11, id: 'pr-body', kind: 'agent', stage: 'pm', task: 'pr', done: has(P.prTitle, P.prBody) },
+    // The owner reads the finished branch here, while a correction can still go into the commit that it corrects.
+    { n: 12, id: 'owner', kind: 'gate', recheck: true, satisfied: (f) => !!f.head && a.approve.some((x) => x.startsWith('pr@') && f.head.startsWith(x.slice(3))),
+      waits: (f) => `read git diff ${a.base}...${f.head.slice(0, 7)}, ${P.review}, ${P.out(c.preview ? 'e2e' : 'final')}, and ${P.prBody}; then approve ["pr@${f.head.slice(0, 7)}"], or commit the changes and start the run again` },
     // A plain push only: module-run never rewrites a pushed branch. The PR opens ready, so CodeRabbit starts.
-    { n: 11, id: 'pr', kind: 'script', gated: true, cmd: `git push origin <head>:refs/heads/${B} && { gh pr view ${B} --json number > /dev/null 2>&1 || gh pr create --base main --head ${B} --title "$(head -1 ${P.prTitle})" --body-file ${P.prBody}; }`, done: (f) => f.pr?.state === 'OPEN' && f.upstream === f.head },
-    ...round(1, 12),
-    ...round(2, 14),
-    { n: 16, id: 'merge', kind: 'gate', satisfied: () => a.approve.includes('merge') },
+    { n: 13, id: 'pr', kind: 'script', gated: true, recheck: true, cmd: `git push origin <head>:refs/heads/${B} && { gh pr view ${B} --json number > /dev/null 2>&1 || gh pr create --base main --head ${B} --title "$(head -1 ${P.prTitle})" --body-file ${P.prBody}; }`, done: (f) => f.pr?.state === 'OPEN' && f.upstream === f.head },
+    ...round(1, 14),
+    ...round(2, 16),
+    { n: 18, id: 'merge', kind: 'gate', satisfied: () => a.approve.includes('merge') },
     // The post-merge test is gate.sh on main: clean_env keeps the tokens of .envrc away from the tests. ci: GitHub merges a
     // private repo of a free plan with red checks, so the step itself refuses unless each check of the PR passed.
     // The merge cannot be undone, and it deletes the branch. When a later part of the step fails, the next run sees the
     // merged PR and does only the rest.
-    { n: 17, id: 'land', kind: 'script', gated: true, cmd: `{ { [ "$(gh pr view ${B} --json state --jq .state)" = MERGED ] || { ${c.ci ? `gh pr checks ${B} && ` : ''}gh pr merge ${B} --${c.merge} --match-head-commit <head> --delete-branch; }; } && git switch main && git pull --ff-only && bash ${LIB}/gate.sh --head ${a.base} ${P.logs}/land-gate${W}; } > ${P.out('land')} 2>&1`, log: P.out('land'), done: (f) => f.pr?.state === 'MERGED' },
+    { n: 19, id: 'land', kind: 'script', gated: true, cmd: `{ { [ "$(gh pr view ${B} --json state --jq .state)" = MERGED ] || { ${c.ci ? `gh pr checks ${B} && ` : ''}gh pr merge ${B} --${c.merge} --match-head-commit <head> --delete-branch; }; } && git switch main && git pull --ff-only && bash ${LIB}/gate.sh --head ${a.base} ${P.logs}/land-gate${W}; } > ${P.out('land')} 2>&1`, log: P.out('land'), done: (f) => f.pr?.state === 'MERGED' },
     ...(a.prod && c.release ? [
-      ...(c.release.before ? [{ n: 18, id: 'rollback', kind: 'script', cmd: `${fill(c.release.before)} > ${P.out('rollback')} 2>&1`, log: P.out('rollback'), done: has(P.out('rollback')) }] : []),
+      ...(c.release.before ? [{ n: 20, id: 'rollback', kind: 'script', cmd: `${fill(c.release.before)} > ${P.out('rollback')} 2>&1`, log: P.out('rollback'), done: has(P.out('rollback')) }] : []),
       // Production gets only a clean main that holds the merge of this PR, whatever the checkout is at resume.
-      { n: 18, id: 'deploy', kind: 'script', cmd: `{ if ${onMergedMain(B)}; then ${fill(c.release.deploy)}; else echo "deploy: refused, the checkout is not a clean main that holds the merge of ${B}"; false; fi; } > ${P.out('deploy')} 2>&1`, log: P.out('deploy') },
-      ...(c.release.check ? [{ n: 18, id: 'prod-e2e', kind: 'script', cmd: `${fill(c.release.check, P.logs + '/prod')} > ${P.out('prod')} 2>&1`, log: P.out('prod'), done: (f) => gatePass(f.files[P.out('prod')], { head: f.mainHead }) }] : []),
+      { n: 20, id: 'deploy', kind: 'script', cmd: `{ if ${onMergedMain(B)}; then ${fill(c.release.deploy)}; else echo "deploy: refused, the checkout is not a clean main that holds the merge of ${B}"; false; fi; } > ${P.out('deploy')} 2>&1`, log: P.out('deploy') },
+      ...(c.release.check ? [{ n: 20, id: 'prod-e2e', kind: 'script', cmd: `${fill(c.release.check, P.logs + '/prod')} > ${P.out('prod')} 2>&1`, log: P.out('prod'), done: (f) => gatePass(f.files[P.out('prod')], { head: f.mainHead }) }] : []),
     ] : []),
     // Last, so the ticket closes on the live checks and not on the merge.
-    { n: 19, id: 'close', kind: 'agent', stage: 'pm', task: 'close' },
+    { n: 21, id: 'close', kind: 'agent', stage: 'pm', task: 'close' },
   ]
 }
 
@@ -299,6 +310,7 @@ const lastGate = (st, a) => steps(a).filter((s) => s.headBound && !s.live && st.
 
 // The next step. Returns {status: run|auto|waiting|failed|done, step, action}. run: action run or repair.
 // auto: a gate that is open or a step with nothing to do; the CLI records it and asks again.
+// again: the branch changed after its checks; the CLI drops the records from the step `from` on and asks again.
 export function next(st, f, a) {
   const last = lastMarked(st)
   for (const s of steps(a)) {
@@ -311,7 +323,11 @@ export function next(st, f, a) {
     // Skip first, so a gate with nothing to review (round 2 after a round 1 without a push) does not wait.
     if (!r && s.skip?.(f, st)) return { status: 'auto', step: s, evidence: 'skipped: nothing to do', skipped: true }
     if (!r && s.adopt && s.done(f, st)) return { status: 'auto', step: s, evidence: 'already there' }
-    if (s.kind === 'gate') return s.satisfied(f, st) ? { status: 'auto', step: s, evidence: 'gate open' } : { status: 'waiting', step: s }
+    // Before the PR, a new commit (a change that the owner asked for) goes through each check and back to the owner.
+    if (s.recheck && !f.head) return { status: 'failed', step: s, evidence: 'the branch ' + a.branch + ' does not exist' }
+    // The owner too: a reset can run the checks again and leave the older approval.
+    if (s.recheck && (corrections(f).length || [st.steps.final, st.steps.owner].some((x) => x && x.head !== f.head))) return { status: 'again', step: s, from: st.steps.final.tree === f.tree ? 'fold' : 'local', evidence: 'the branch changed after its checks' }
+    if (s.kind === 'gate') return s.satisfied(f, st) ? { status: 'auto', step: s, evidence: 'gate open' } : { status: 'waiting', step: s, evidence: s.waits?.(f) }
     // Gated: a commit after the last gate reruns that gate before a push; before the merge it stops the run, since the
     // approval and the reviews were for the gated tree.
     const merged = s.id === 'land' && f.pr?.state === 'MERGED'
@@ -416,7 +432,7 @@ export function gatherFacts(a, st, ex, read) {
     const log = ex('git', ['log', '--reverse', '--format=%H %s', base + '..' + head]) ?? ''
     f.commits = log.split('\n').filter(Boolean).map((x) => ({ sha: x.slice(0, 40), subject: x.slice(41) }))
   }
-  const watch = [P.brief, P.review, P.prTitle, P.prBody, P.findings(1), P.findings(2), ...[0, 1, 2].map(P.verdicts),
+  const watch = [P.brief, P.review, P.prTitle, P.prBody, P.findings(1), P.findings(2), P.local, P.localVerdicts, ...[0, 1, 2].map(P.verdicts),
     ...['e2e', 'final', 'cr1-gate', 'cr2-gate', 'rollback', 'prod'].map(P.out),
     ...LENSES.map((x) => `${P.logs}/review/${x}.json`)]
   for (const p of watch) f.files[p] = read(p)
@@ -534,6 +550,14 @@ function cli(argv, held = {}) {
       const f = gatherFacts(a, st, ex, read)
       const n = next(st, f, a), stopped = stop()
       if (stopped) return stopped
+      if (n.status === 'again') {
+        // The preview stays: when the gate passes on another tree, mark drops it.
+        const all = steps(a), at = (id) => all.findIndex((s) => s.id === id)
+        for (const s of all.slice(at(n.from), at(n.step.id) + 1)) if (!s.live) delete st.steps[s.id]
+        save()
+        log(n.from, { at: now(), status: 'again', head: f.head, evidence: n.evidence })
+        continue
+      }
       if (n.status !== 'auto') return { ...n, step: n.step && view(n.step, n.action, a, f) }
       mark(st, n.step.id, f, a, { rc: 0, at: now(), evidence: n.evidence, skipped: n.skipped, seeded: true })
       save()

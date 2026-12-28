@@ -1,6 +1,11 @@
 # module-run: one ticket, one branch, one PR
 
-`module-run` takes one or more tickets through every step: brief, build, review by Codex, fixes, docs, one test run for each commit, the PR, two CodeRabbit rounds, and the merge. It stops once, before the merge, and waits for you.
+`module-run` takes one or more tickets through every step: brief, build, review by Codex, fixes, review by CodeRabbit on this machine, fixes, docs, one test run for each commit, the preview, the PR, two CodeRabbit rounds on GitHub, and the merge.
+
+It stops twice and waits for you:
+
+1. **Before the PR.** Every check passed, and no PR exists yet. This is the place for your review and your changes.
+2. **Before the merge.**
 
 It works in each repo that has `.claude/factory.json` on `main`. `install.sh` links this folder to `~/.claude/workflows`.
 
@@ -19,11 +24,26 @@ Ask Claude: "Run module-run for ABC-12". Claude starts the workflow with these a
 | `project`, `parts` | Only when a command of the repo uses them |
 | `dry` | `true` lists the steps and their commands, and runs nothing |
 | `prod` | `false` leaves the release out |
-| `approve` | `"merge"` opens the stop before the merge. `"update"` lets a stopped run go on with a new version of the workflow. |
+| `approve` | `"pr@<commit>"` opens the PR for the commit that you read. `"merge"` opens the stop before the merge. `"update"` lets a stopped run go on with a new version of the workflow. |
 
 - **Resume:** start the run again with the same arguments. The state file `tasks/<slug>/runs/<branch>/state.json` holds what is done.
+- **Your review:** the first stop names the commit, the diff, the review file, and the PR text. To go on, start the run again with `approve: ["pr@<commit>"]`.
+- **Your changes:** commit them on the branch, as `fixup!` commits when they correct a commit, and start the run again with the same arguments. The run sends the branch through CodeRabbit, the fold, the tests, and the preview again, and stops again. An approval of the older commit does not count. When only the messages of commits changed, no new review runs.
 - **Merge:** read the PR, then start the run again with `approve: ["merge"]`.
 - **Logs:** `tasks/<slug>/logs/<ticket>/run.md` lists the steps, and `stages.md` lists the models and tokens.
+
+## CodeRabbit reviews are few
+
+The plan sets how many reviews are included in an hour (`coderabbit usage` shows them). A run uses:
+
+| When | Reviews |
+|---|---|
+| The review on this machine | 1 |
+| Each time that you change code at the stop before the PR | 1 |
+| The PR opens | 1 |
+| Each push with fixes to the PR (two rounds at most) | 1 |
+
+So collect your changes, and start the run once for all of them. When no included review is left, the step `local` stops the run and says when they are back. Start it again then.
 
 ## One version for each run
 
@@ -87,6 +107,7 @@ The prompt of a build, fix, repair, or decide stage adds up to 3,000 tokens.
 - When `release.deploy` failed, look which parts are live before you start again. The step runs again for every part, from the first one.
 - When a command in `.claude/factory.json` is wrong, commit the fix to `main` first. The run keeps its old base, so it also needs a new one: bring `main` into the branch (rebase before the first push, merge after it), delete the `state.json` of the run, and start again. The commits stay, and the run checks them from the start.
 - A failed test run gets a repair agent first, at most two times.
+- `coderabbit: FAIL` in `local.out`: the reason follows, and `local/findings.json.raw` holds the output. A failed review runs once more by itself. `coderabbit auth login` signs in. The run never passes `--use-credits`.
 - "access token could not be refreshed" in a review log: run `codex logout`, then `codex login`.
 - To look at or change the state by hand, read the header of `lib/run-state.mjs` (`show`, `reset`, `seed`).
 
@@ -100,6 +121,7 @@ The prompt of a build, fix, repair, or decide stage adds up to 3,000 tokens.
 | `lib/gate.sh` | Tests each commit, two at a time |
 | `lib/fold.sh` | Puts each correction into the commit that it corrects, before the first push |
 | `lib/codex-review.sh`, `lib/codex-exec.sh` | The review by Codex, which can only read |
+| `lib/coderabbit-review.sh` | The review by CodeRabbit before the PR, in a temporary clone without the ignored files |
 | `lib/clean-env.sh` | Keeps tokens away from the scripts |
 | `lib/find-skill.sh` | Finds an installed skill by a word |
 | `../agents/factory-*.md` | The tools and the skills of each agent |

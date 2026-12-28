@@ -42,7 +42,7 @@ const done = (id, seq, over = {}) => ({ [id]: { status: 'done', head: F().head, 
 // Every step before `id` marked done, in order.
 const upTo = (a, id) => { const st = S(); let i = 0; for (const s of steps(a)) { if (s.id === id) break; Object.assign(st.steps, done(s.id, ++i)) } st.seq = i; return st }
 
-const ORDER = ['setup', 'brief', 'build', 'review', 'decide', 'fix', 'docs', 'fold', 'final', 'e2e', 'pr-body', 'pr',
+const ORDER = ['setup', 'brief', 'build', 'review', 'decide', 'fix', 'local', 'local-decide', 'local-fix', 'docs', 'fold', 'final', 'e2e', 'pr-body', 'owner', 'pr',
   ...[1, 2].flatMap((r) => ['', '-export', '-decide', '-fix', '-gate', '-push', '-reply'].map((x) => 'cr' + r + x)),
   'merge', 'land', 'rollback', 'deploy', 'prod-e2e', 'close']
 
@@ -55,7 +55,7 @@ test('the step order is the same for 1 and 3 tickets; prod false drops the produ
   assert.deepEqual(steps(A({ prod: false })).map((s) => s.id), ORDER.filter((x) => !['rollback', 'deploy', 'prod-e2e'].includes(x)))
   // Every step number of R-3 appears, in order.
   const ns = steps(A()).map((s) => s.n)
-  assert.deepEqual([...new Set(ns)], Array.from({ length: 19 }, (_, i) => i + 1))
+  assert.deepEqual([...new Set(ns)], Array.from({ length: 21 }, (_, i) => i + 1))
   assert.deepEqual(ns, [...ns].sort((x, y) => x - y))
   // Planted: a swapped order fails the check above.
   assert.notDeepEqual(['setup', 'build', 'brief'], ORDER.slice(0, 3))
@@ -174,8 +174,10 @@ test('gated rule: a push or the merge sends only the tree of the last gate that 
 
 test('a push after the per-commit gate reruns it when HEAD moved, even on the same tree', () => {
   const a = A(), pr = upTo(a, 'pr') // the gate ran at F().head
-  const moved = next(pr, F({ head: 'd3'.padEnd(40, '0') }), a) // D2 and D3 restore the gated tree t1
-  assert.deepEqual([moved.step.id, moved.stale], ['final', true], 'planted: commits that restore the tree pass ungated')
+  const push = next(upTo(a, 'cr1-push'), F({ head: 'd3'.padEnd(40, '0'), upstream: 'old' }), a) // D2 and D3 restore the gated tree t1
+  assert.equal(push.step.id, 'cr1-push', 'the gate of a round tests HEAD only, so the same tree is enough')
+  const moved = next(pr, F({ head: 'd3'.padEnd(40, '0') }), a)
+  assert.deepEqual([moved.status, moved.from], ['again', 'fold'], 'planted: commits that restore the tree pass ungated, or cost a review')
   assert.equal(next(pr, F(), a).step.id, 'pr', 'same head: push')
 })
 
@@ -258,7 +260,8 @@ test('the fold runs only for a correction, and no push or merge sends one', () =
   const ok = upTo(a, 'fold')
   mark(ok, 'fold', plain, a, { rc: 0, at: 'x' })
   assert.equal(ok.steps.fold.status, 'done')
-  for (const id of ['pr', 'cr1-push', 'land']) {
+  assert.equal(next(upTo(a, 'pr'), open, a).status, 'again', 'planted: the PR sends a correction')
+  for (const id of ['cr1-push', 'land']) {
     const ap = A({ approve: ['merge'] }), at = upTo(ap, id), more = { upstream: 'e'.repeat(40) }
     assert.match(next(at, { ...open, ...more }, ap).evidence, /not folded: fixup! feat\(a\): a/, 'planted: ' + id + ' sends a correction')
     assert.equal(next(at, { ...plain, ...more }, ap).status, 'run', id)
@@ -702,12 +705,61 @@ test('after the merge, a failed step goes on without the deleted branch, and it 
 test('the gate on a new tree drops the preview of the old one', () => {
   const a = A(), st = upTo(a, 'pr'), c = [{ sha: 'd'.repeat(40), subject: 'feat(a): a' }]
   const f = F({ tree: 't2', head: c[0].sha, commits: c, files: { [paths(a).out('final')]: 'ddddddd web=0 secs=1\nPASS' } })
-  assert.equal(next(st, f, a).step.id, 'final')
+  assert.equal(next(st, f, a).status, 'again')
   mark(st, 'final', f, a, { rc: 0, at: 'x' })
   assert.equal(next(st, f, a).step.id, 'e2e', 'planted: a preview of the old tree counts for the new one')
   const same = upTo(a, 'pr')
   mark(same, 'final', { ...f, tree: 't1' }, a, { rc: 0, at: 'x' })
   assert.ok(same.steps.e2e, 'the same tree keeps its preview')
+})
+
+test('the PR waits for an approval that names the commit the owner read', () => {
+  const st = upTo(A(), 'owner'), at = (...approve) => next(st, F(), A({ approve }))
+  assert.deepEqual([at().status, at().step.id], ['waiting', 'owner'])
+  assert.match(at().evidence, /git diff a351d2a\.\.\.abc1234.*approve \["pr@abc1234"\]/, 'the stop says what to read and how to go on')
+  assert.equal(at('pr@abc1234').status, 'auto')
+  assert.equal(at('pr@def5678').status, 'waiting', 'planted: the approval of an older commit')
+  assert.equal(at('merge', 'update').status, 'waiting', 'planted: the approval of the merge opens the PR')
+  assert.throws(() => mark(upTo(A(), 'owner'), 'owner', F(), A(), { rc: 0, at: 'x' }), /not open/)
+  const gone = next(st, F({ head: null }), A())
+  assert.deepEqual([gone.status, gone.evidence], ['failed', 'the branch claude-fix/abc-49-x does not exist'], 'planted: the branch is gone')
+  // The checks ran again by hand (reset --step final), so only the record of the owner still names the older commit.
+  const old = upTo(A(), 'pr')
+  old.steps.owner.head = 'e'.repeat(40)
+  assert.equal(next(old, F(), A()).status, 'again', 'planted: the approval of an older commit opens the PR')
+  for (const bad of ['pr', 'pr@', 'pr@abc123', 'pr@abc1234;id']) assert.throws(() => parseArgs([...flags(A()).split(' '), '--approve', bad]), UsageError, 'planted: ' + bad)
+  assert.deepEqual(parseArgs(flags(A({ approve: ['pr@abc1234', 'merge'] })).split(' ')).a.approve, ['pr@abc1234', 'merge'])
+})
+
+test('CodeRabbit reads the code before the PR; its findings get a decision and a fix', () => {
+  const a = A(), P = paths(a), files = (n, verdict) => ({ [P.local]: JSON.stringify({ findings: n ? [{ id: 'LO-1' }] : [] }), ...(verdict ? { [P.localVerdicts]: JSON.stringify({ verdicts: [{ id: 'LO-1', verdict, reason: 'r' }] }) } : {}) })
+  const at = (id, x) => next(upTo(a, id), F({ files: x }), a).status
+  assert.match(steps(a).find((s) => s.id === 'local').cmd, /^bash ~\/\.claude\/workflows\/lib\/coderabbit-review\.sh a351d2a tasks\/\S+\/local\/findings\.json > /)
+  const marked = (x) => { const st = upTo(a, 'local'); mark(st, 'local', F({ files: x }), a, { rc: 0, at: 'x' }); return st.steps.local.status }
+  assert.deepEqual([marked(files(0)), marked({})], ['done', 'failed'], 'planted: exit 0 with no findings file')
+  assert.deepEqual([at('local-decide', files(0)), at('local-decide', files(1)), at('local-decide', {})], ['auto', 'run', 'run'])
+  assert.deepEqual([at('local-fix', files(1, 'decline')), at('local-fix', files(1, 'fix')), at('local-fix', files(1))], ['auto', 'run', 'run'])
+  assert.equal(view(steps(a).find((s) => s.id === 'local-fix'), 'run', a, F({ files: files(1, 'fix') })).ids[0], 'LO-1')
+})
+
+test('CLI: a change that the owner asked for goes through each check again, and back to the owner', (t) => {
+  const dir = scratch(t, 'run-state-again-'), git = repoAt(dir), base = git('rev-parse', 'HEAD')
+  const a = A({ main: dir, base }), file = join(dir, paths(a).state)
+  git('switch', '-q', '-c', a.branch); writeFileSync(join(dir, 'a'), '1'); git('add', 'a'); git('commit', '-q', '-m', 'feat(a): a')
+  const read = git('rev-parse', 'HEAD'), st = upTo(a, 'owner')
+  for (const s of Object.values(st.steps)) Object.assign(s, { head: read, tree: git('rev-parse', 'HEAD^{tree}') })
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, JSON.stringify({ ...st, args: { tickets: a.tickets, project: a.project, parts: a.parts, base } }))
+  const run = (approve = []) => { const r = spawnSync('node', [CORE, 'next', ...flags({ ...a, approve }).split(' ')], { encoding: 'utf8' }); assert.equal(r.status, 0, r.stderr); return JSON.parse(r.stdout) }
+  assert.deepEqual([run().status, run().step.id], ['waiting', 'owner'])
+  writeFileSync(join(dir, 'a'), '2'); git('add', 'a'); git('commit', '-q', '-m', 'fixup! feat(a): a')
+  assert.equal(next(st, F({ head: 'd3'.padEnd(40, '0'), tree: 't2' }), a).from, 'local', 'planted: new code that CodeRabbit does not read')
+  // The approval names the commit that the owner read, not the new one.
+  const n = run(['pr@' + read.slice(0, 7)])
+  assert.deepEqual([n.status, n.step.id], ['run', 'local'], 'planted: a change after the review leaves with the old approval')
+  const left = Object.keys(JSON.parse(readFileSync(file, 'utf8')).steps)
+  assert.deepEqual(left, ['setup', 'brief', 'build', 'review', 'decide', 'fix', 'e2e'], 'the preview stays until the gate sees another tree')
+  assert.match(readFileSync(join(dir, paths(a).runlog), 'utf8'), /\| local \| again \| [0-9a-f]{7} \| the branch changed after its checks \|/)
 })
 
 test('CLI: a mark with the name of a later step is refused and records nothing', (t) => {
