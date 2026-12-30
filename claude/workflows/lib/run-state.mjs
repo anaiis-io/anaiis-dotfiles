@@ -220,7 +220,7 @@ const UNFOLDED = 'a correction waits for the fold'
 // command whose PASS holds only for the tree it ran on (the stale rule of next). repair: a FAIL gets a repair stage.
 // gated: a push or the merge. <head> in its command is the commit that next checked (view), so a commit that another
 // writer adds meanwhile does not leave with it. It sends only the tree of the last gate command that passed, and no unfolded correction
-// (the gated rules of next).
+// (the gated rules of next). <tested> is the tree of that gate (view).
 // perCommit: the gate before the PR. It tests each commit, or HEAD only (test_commits). Its PASS holds only for the commits
 // it saw, so a new HEAD reruns it.
 // recheck: a commit after the last gate sends the run back to the step `local`, so every check before the PR sees it.
@@ -294,7 +294,9 @@ export function steps(a) {
     // private repo of a free plan with red checks, so the step itself refuses unless each check of the PR passed.
     // The merge cannot be undone, and it deletes the branch. When a later part of the step fails, the next run sees the
     // merged PR and does only the rest.
-    { n: 19, id: 'land', kind: 'script', gated: true, cmd: `{ { [ "$(gh pr view ${B} --json state --jq .state)" = MERGED ] || { ${c.ci ? `gh pr checks ${B} && ` : ''}gh pr merge ${B} --${c.merge} --match-head-commit <head> --delete-branch; }; } && git switch main && git pull --ff-only && bash ${LIB}/gate.sh --head ${a.base} ${P.logs}/land-gate${W}; } > ${P.out('land')} 2>&1`, log: P.out('land'), done: (f) => f.pr?.state === 'MERGED' },
+    // The test is left out only when main holds the very tree that the last gate tested. A person can push and merge without
+    // the run, so the head of the PR proves nothing.
+    { n: 19, id: 'land', kind: 'script', gated: true, cmd: `{ { [ "$(gh pr view ${B} --json state --jq .state)" = MERGED ] || { ${c.ci ? `gh pr checks ${B} && ` : ''}gh pr merge ${B} --${c.merge} --match-head-commit <head> --delete-branch; }; } && git switch main && git pull --ff-only && if [ "$(git log -1 --format=%T)" = "<tested>" ]; then echo "land: main holds the files that the last gate tested, so no test runs"; else bash ${LIB}/gate.sh --head ${a.base} ${P.logs}/land-gate${W}; fi; } > ${P.out('land')} 2>&1`, log: P.out('land'), done: (f) => f.pr?.state === 'MERGED' },
     ...(a.prod && c.release ? [
       ...(c.release.before ? [{ n: 20, id: 'rollback', kind: 'script', cmd: `${fill(c.release.before)} > ${P.out('rollback')} 2>&1`, log: P.out('rollback'), done: has(P.out('rollback')) }] : []),
       // Production gets only a clean main that holds the merge of this PR, whatever the checkout is at resume.
@@ -407,7 +409,8 @@ export function view(s, action, a, f) {
   const stage = action === 'repair' ? 'repair' : s.kind === 'script' ? 'script' : s.stage
   const v = { n: s.n, id: s.id, kind: action === 'repair' ? 'claude' : s.kind, action, stage, ...STAGE_MODELS[stage] }
   if (s.kind === 'script' && action !== 'repair') {
-    const cmd = f?.head ? s.cmd.replaceAll('<head>', f.head) : s.cmd
+    // A value that is not known stays a placeholder: no commit and no tree has that name.
+    const cmd = [['<head>', f?.head], ['<tested>', f?.tested]].reduce((c, [k, v]) => (v ? c.replaceAll(k, v) : c), s.cmd)
     if (cmd.includes("'")) throw new Error('step ' + s.id + ': a command must hold no single quote (it runs inside bash -c \'...\')')
     return { ...v, cmd, run: `cd ${a.main} && ( ${CLEAN} bash -c '${cmd}' ); ${CORE} mark ${flags(a)} --step ${s.id} --rc $?` }
   }
@@ -429,6 +432,7 @@ export function gatherFacts(a, st, ex, read) {
   const f = {
     head, tree: head && git('rev-parse', head + '^{tree}'), mainHead: git('rev-parse', '--verify', '-q', 'refs/heads/main'),
     commits: [], files: {}, onBase: false, pushed: false, upstream: null, pr: null, crCovered: [], unreplied: null,
+    tested: st.steps[lastGate(st, a)?.id]?.tree,
   }
   // git keeps this ref after each push and fetch of this machine. It needs no network, so a stage before the fold knows
   // it too, and a lookup that fails cannot make a published branch look unpublished.

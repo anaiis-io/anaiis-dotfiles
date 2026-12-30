@@ -80,6 +80,8 @@ Each command is one line of shell with no single quote. These words are filled i
 
 Use `last` when the repo merges with `squash`, because then only the newest state of the branch reaches `main`. Keep `each` when each commit stays on `main` and must work by itself.
 
+After the merge, the run tests `main` in the main checkout. It leaves this test out when `main` holds exactly the files that the last test of the run passed on. If another change reached `main` meanwhile, the test runs.
+
 The run reads the file from the commit where the branch starts. A change of the file counts from the next run on.
 
 ## Agents
