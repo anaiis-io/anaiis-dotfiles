@@ -640,7 +640,7 @@ test('settings: each mistake is refused with its reason', () => {
   for (const [c, why] of [
     [{}, /test is missing/], [{ test: 'x', tests: 'y' }, /unknown key tests/], [{ test: 'x', release: {} }, /release.deploy is missing/],
     [{ test: 'x', release: { deploy: 'd', chek: 'c' } }, /unknown key release.chek/], [{ test: "echo 'x'" }, /single quote/], [{ test: 'a\nb' }, /one line/],
-    [{ test: 'make <worker>' }, /test cannot use the placeholder <worker>/], [{ test: 'make <out>' }, /test cannot use the placeholder <out>/], [{ test: 'x', release: { deploy: 'd <name>' } }, /release.deploy cannot use/], [{ test: 'x', merge: 'rebase' }, /merge must be/], [{ test: 'x', ci: 'yes' }, /ci must be/],
+    [{ test: 'make <worker>' }, /test cannot use the placeholder <worker>/], [{ test: 'make <out>' }, /test cannot use the placeholder <out>/], [{ test: 'x', release: { deploy: 'd <name>' } }, /release.deploy cannot use/], [{ test: 'x', merge: 'rebase' }, /merge must be/], [{ test: 'x', ci: 'yes' }, /ci must be/], [{ test: 'x', test_commits: 'all' }, /test_commits must be each or last/],
     [{ test: 'x', private: ['a"b'] }, /private must be/], [{ test: 'x', private: 'tasks' }, /private must be/], [{ test: 'x', private: ['.'] }, /private must be/], [{ test: 'x', private: ['a/../b'] }, /private must be/], [[], /not a JSON object/],
   ]) assert.throws(() => load(c), (e) => e instanceof UsageError && why.test(e.message), JSON.stringify(c))
 })
@@ -654,6 +654,25 @@ test('settings: a repo with only a test command gets a run with no preview and n
   assert.doesNotMatch(cmd('land', A()), /gh pr checks|--squash/)
   assert.doesNotMatch(flags(a), /--project|--parts/)
   assert.equal(parseArgs(flags(a).split(' ')).a.parts.length, 0)
+})
+
+test('settings: test_commits says which commits the gate before the PR tests', () => {
+  const of = (test_commits) => A({ cfg: load({ ...CFG, ...(test_commits ? { test_commits } : {}) }) })
+  const final = (a) => steps(a).find((s) => s.id === 'final')
+  assert.equal(final(of()).cmd, final(A()).cmd)
+  assert.equal(final(of('each')).cmd, final(of()).cmd)
+  assert.doesNotMatch(final(of()).cmd, /--head/, 'planted: a repo without the key loses the test of each commit')
+  assert.match(final(of('last')).cmd, /gate\.sh --head a351d2a tasks\/\S+\/final acme web api > /)
+  // The log of --head names the newest commit only.
+  const c = ['a', 'b'].map((x) => ({ sha: x.repeat(40), subject: 'feat(a): ' + x })), at = (a, text) => F({ head: c[1].sha, commits: c, files: { [paths(a).out('final')]: text } })
+  const passed = (a, text) => !!final(a).done(at(a, text))
+  assert.deepEqual([passed(of('last'), 'bbbbbbb web=0 secs=1\nPASS'), passed(of('last'), 'aaaaaaa web=0 secs=1\nPASS')], [true, false], 'planted: a pass of an older commit')
+  assert.equal(passed(of(), 'bbbbbbb web=0 secs=1\nPASS'), false, 'planted: one tested commit passes for each commit')
+  // A correction is folded before the gate, and a new commit on the same tree goes back through it.
+  const last = of('last'), open = F({ commits: [c[0], { sha: c[1].sha, subject: 'fixup! feat(a): a' }] })
+  const n = next(upTo(last, 'final'), open, last)
+  assert.deepEqual([n.status, n.from], ['again', 'fold'], 'planted: the gate tests a fixup! commit')
+  assert.equal(next(upTo(last, 'pr'), F({ head: 'd'.repeat(40) }), last).status, 'again', 'planted: an untested HEAD opens the PR')
 })
 
 test('settings: a command with <part> runs once for each part in order, and a failure stops the chain', () => {

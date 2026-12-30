@@ -101,7 +101,7 @@ export function loadConfig(text, where = CONFIG) {
   const c = json(text)
   if (!c || typeof c !== 'object' || Array.isArray(c)) bad(text == null ? 'no such file at the base commit; commit it to main first' : 'it is not a JSON object')
   const only = (o, keys, at) => { for (const k of Object.keys(o)) if (!keys.includes(k)) bad('unknown key ' + at + k) }
-  only(c, ['build', 'test', 'preview', 'release', 'merge', 'ci', 'private'], '')
+  only(c, ['build', 'test', 'preview', 'release', 'merge', 'ci', 'private', 'test_commits'], '')
   const r = c.release
   if (r !== undefined && (!r || typeof r !== 'object' || Array.isArray(r))) bad('release must be an object')
   if (r) only(r, ['before', 'deploy', 'check'], 'release.')
@@ -118,10 +118,11 @@ export function loadConfig(text, where = CONFIG) {
   }
   if (c.merge !== undefined && !['merge', 'squash'].includes(c.merge)) bad('merge must be merge or squash')
   if (c.ci !== undefined && typeof c.ci !== 'boolean') bad('ci must be true or false')
+  if (c.test_commits !== undefined && !['each', 'last'].includes(c.test_commits)) bad('test_commits must be each or last')
   if (c.private !== undefined && !(Array.isArray(c.private) && c.private.every((p) => typeof p === 'string' && /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(p) && !p.split('/').some((x) => x === '.' || x === '..')))) bad('private must be a list of paths in the repo, with no . or ..')
   // A repo with one part needs no project and no part: no command asks for them.
   const all = Object.values(cmds).filter(Boolean).join(' ')
-  return { merge: 'merge', ci: false, private: [], ...c, project: all.includes('<project>'), parts: /<parts?>/.test(all) }
+  return { merge: 'merge', ci: false, private: [], test_commits: 'each', ...c, project: all.includes('<project>'), parts: /<parts?>/.test(all) }
 }
 
 // argv: the words after the command. Returns the run args and the command options. Throws UsageError.
@@ -220,7 +221,8 @@ const UNFOLDED = 'a correction waits for the fold'
 // gated: a push or the merge. <head> in its command is the commit that next checked (view), so a commit that another
 // writer adds meanwhile does not leave with it. It sends only the tree of the last gate command that passed, and no unfolded correction
 // (the gated rules of next).
-// perCommit: a gate that tests each commit; its PASS holds only for the commits it saw, so a new HEAD reruns it.
+// perCommit: the gate before the PR. It tests each commit, or HEAD only (test_commits). Its PASS holds only for the commits
+// it saw, so a new HEAD reruns it.
 // recheck: a commit after the last gate sends the run back to the step `local`, so every check before the PR sees it.
 // The same tree (only messages changed) goes back to the fold: CodeRabbit has read that code, and its reviews are few.
 // live: a check of the preview; it is no suite run, so it proves no tree for a push. retry: how often a step that
@@ -276,7 +278,7 @@ export function steps(a) {
     // The commits of the build stage stay; only a correction goes into its owner.
     { n: 8, id: 'fold', kind: 'script', cmd: `bash ${LIB}/fold.sh ${a.base} > ${P.out('fold')} 2>&1`, log: P.out('fold'), skip: (f) => !corrections(f).length, done: (f) => !corrections(f).length },
     // A repair is a correction too, so the fold runs again.
-    { n: 9, id: 'final', kind: 'script', cmd: gate('final', false), log: P.out('final'), repair: true, headBound: true, perCommit: true, onRepair: ['fold'], done: (f) => gatePass(f.files[P.out('final')], { commits: f.commits.map((c) => c.sha) }) },
+    { n: 9, id: 'final', kind: 'script', cmd: gate('final', c.test_commits === 'last'), log: P.out('final'), repair: true, headBound: true, perCommit: true, onRepair: ['fold'], done: (f) => gatePass(f.files[P.out('final')], c.test_commits === 'last' ? { head: f.head } : { commits: f.commits.map((x) => x.sha) }) },
     // After the gate, so a preview needs no second test run. Its output ends like the output of the gate (README.md).
     ...(c.preview ? [{ n: 10, id: 'e2e', kind: 'script', cmd: `${fill(c.preview, P.logs + '/e2e')} > ${P.out('e2e')} 2>&1`, log: P.out('e2e'), headBound: true, live: true, done: atHead('e2e') }] : []),
     { n: 11, id: 'pr-body', kind: 'agent', stage: 'pm', task: 'pr', done: has(P.prTitle, P.prBody) },
