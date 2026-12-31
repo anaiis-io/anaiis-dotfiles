@@ -1,6 +1,6 @@
 # module-run: one ticket, one branch, one PR
 
-`module-run` takes one or more tickets through every step: brief, build, review by Codex, fixes, review by CodeRabbit on this machine, fixes, docs, one test run for each commit, the preview, the PR, two CodeRabbit rounds on GitHub, and the merge.
+`module-run` takes one or more tickets through every step: brief, build, review by Codex, fixes, review by CodeRabbit on this machine, fixes, docs, a test of the commits, the preview, the PR, two CodeRabbit rounds on GitHub, and the merge.
 
 It stops twice and waits for you:
 
@@ -65,8 +65,9 @@ A run keeps the version of the workflow that it started with. The version is a h
 
 | Key | Needed | Meaning |
 |---|---|---|
-| `test` | yes | The checks of one commit. It runs in a fresh copy of the repo, with no secrets and no `.envrc`. |
+| `test` | yes | The checks of one commit. They run with no secrets and no `.envrc`. |
 | `build` | no | Runs before `test` |
+| `test_commits` | no | Which commits are tested before the PR. `each` (default): every commit, each one in a fresh copy of the repo. `last`: only the newest one, in the main checkout, where ignored files are present. |
 | `preview` | no | Makes a preview and tests it. The last lines of its output must be `<short sha of HEAD> ...` and `PASS`. |
 | `release.deploy` | no | Puts `main` live after the merge. Without `release`, the run ends after the merge. |
 | `release.before` | no | Runs before the deploy, for example to print the version to go back to |
@@ -76,6 +77,10 @@ A run keeps the version of the workflow that it started with. The version is a h
 | `private` | no | Paths that Codex may not read, for example `["exports"]`. `exports`, `.envrc.local`, `.dev.vars*`, `.neon`, and `.mcp.json` are always closed. |
 
 Each command is one line of shell with no single quote. These words are filled in: `<project>`, `<part>` (the command runs once for each part), and `<parts>` (all parts). `preview` and `release.check` also get `<name>` (the ticket in lowercase) and `<out>` (a folder for the output).
+
+Use `last` when the repo merges with `squash`, because then only the newest state of the branch reaches `main`. Keep `each` when each commit stays on `main` and must work by itself.
+
+After the merge, the run tests `main` in the main checkout. It leaves this test out when `main` holds exactly the files that the last test of the run passed on. If another change reached `main` meanwhile, the test runs.
 
 The run reads the file from the commit where the branch starts. A change of the file counts from the next run on.
 
@@ -104,7 +109,7 @@ The prompt of a build, fix, repair, or decide stage adds up to 3,000 tokens.
 ## When a step fails
 
 - The run returns `failed` with the step and its log. Fix the cause, commit the fix, then start the run again with the same arguments.
-  - Before the first push, use a `fixup!` commit when the fix corrects a commit of the branch. The run folds it before it tests each commit. CodeRabbit does not read this fix before the PR.
+  - Before the first push, use a `fixup!` commit when the fix corrects a commit of the branch. The run folds it before it tests the commits. CodeRabbit does not read this fix before the PR.
   - After the first push, use a normal commit. The run never rewrites a published commit, so it stops at a `fixup!` commit.
 - When `release.deploy` failed, look which parts are live before you start again. The step runs again for every part, from the first one.
 - When a command in `.claude/factory.json` is wrong, commit the fix to `main` first. The run keeps its old base, so it also needs a new one: bring `main` into the branch (rebase before the first push, merge after it), delete the `state.json` of the run, and start again. The commits stay, and the run checks them from the start.
@@ -120,7 +125,7 @@ The prompt of a build, fix, repair, or decide stage adds up to 3,000 tokens.
 | `module-run.js` | Runs the step that the core returns |
 | `module-review.js` | The prompts of the build, decide, fix, and repair agents |
 | `lib/run-state.mjs` | The core: the order, the check of each step, the state file, and the model of each stage |
-| `lib/gate.sh` | Tests each commit, two at a time |
+| `lib/gate.sh` | Tests each commit, two at a time, or only the newest one |
 | `lib/fold.sh` | Puts each correction into the commit that it corrects, before the first push |
 | `lib/codex-review.sh`, `lib/codex-exec.sh` | The review by Codex, which can only read |
 | `lib/coderabbit-review.sh` | The review by CodeRabbit before the PR, in a temporary clone without the ignored files |

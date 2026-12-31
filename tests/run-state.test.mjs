@@ -168,7 +168,7 @@ test('gated rule: a push or the merge sends only the tree of the last gate that 
   assert.match(steps(a).find((s) => s.id === 'land').cmd, /gh pr merge claude-fix\/abc-49-x --merge --match-head-commit <head> /, 'the merge is bound to the head that next checked')
   // The post-merge test runs through gate.sh (clean_env), never make under direnv exec.
   const landCmd = steps(a).find((s) => s.id === 'land').cmd
-  assert.match(landCmd, / git pull --ff-only && bash ~\/\.claude\/workflows\/lib\/gate\.sh --head a351d2a tasks\/\S+\/land-gate acme web api; \}/, 'the post-merge test is the clean-env gate on main')
+  assert.match(landCmd, / git pull --ff-only && if .+; else bash ~\/\.claude\/workflows\/lib\/gate\.sh --head a351d2a tasks\/\S+\/land-gate acme web api; fi; \}/, 'the post-merge test is the clean-env gate on main')
   assert.doesNotMatch(landCmd, /direnv|make test/, 'planted: make test with the .envrc token')
 })
 
@@ -640,7 +640,7 @@ test('settings: each mistake is refused with its reason', () => {
   for (const [c, why] of [
     [{}, /test is missing/], [{ test: 'x', tests: 'y' }, /unknown key tests/], [{ test: 'x', release: {} }, /release.deploy is missing/],
     [{ test: 'x', release: { deploy: 'd', chek: 'c' } }, /unknown key release.chek/], [{ test: "echo 'x'" }, /single quote/], [{ test: 'a\nb' }, /one line/],
-    [{ test: 'make <worker>' }, /test cannot use the placeholder <worker>/], [{ test: 'make <out>' }, /test cannot use the placeholder <out>/], [{ test: 'x', release: { deploy: 'd <name>' } }, /release.deploy cannot use/], [{ test: 'x', merge: 'rebase' }, /merge must be/], [{ test: 'x', ci: 'yes' }, /ci must be/],
+    [{ test: 'make <worker>' }, /test cannot use the placeholder <worker>/], [{ test: 'make <out>' }, /test cannot use the placeholder <out>/], [{ test: 'x', release: { deploy: 'd <name>' } }, /release.deploy cannot use/], [{ test: 'x', merge: 'rebase' }, /merge must be/], [{ test: 'x', ci: 'yes' }, /ci must be/], [{ test: 'x', test_commits: 'all' }, /test_commits must be each or last/],
     [{ test: 'x', private: ['a"b'] }, /private must be/], [{ test: 'x', private: 'tasks' }, /private must be/], [{ test: 'x', private: ['.'] }, /private must be/], [{ test: 'x', private: ['a/../b'] }, /private must be/], [[], /not a JSON object/],
   ]) assert.throws(() => load(c), (e) => e instanceof UsageError && why.test(e.message), JSON.stringify(c))
 })
@@ -654,6 +654,25 @@ test('settings: a repo with only a test command gets a run with no preview and n
   assert.doesNotMatch(cmd('land', A()), /gh pr checks|--squash/)
   assert.doesNotMatch(flags(a), /--project|--parts/)
   assert.equal(parseArgs(flags(a).split(' ')).a.parts.length, 0)
+})
+
+test('settings: test_commits says which commits the gate before the PR tests', () => {
+  const of = (test_commits) => A({ cfg: load({ ...CFG, ...(test_commits ? { test_commits } : {}) }) })
+  const final = (a) => steps(a).find((s) => s.id === 'final')
+  assert.equal(final(of()).cmd, final(A()).cmd)
+  assert.equal(final(of('each')).cmd, final(of()).cmd)
+  assert.doesNotMatch(final(of()).cmd, /--head/, 'planted: a repo without the key loses the test of each commit')
+  assert.match(final(of('last')).cmd, /gate\.sh --head a351d2a tasks\/\S+\/final acme web api > /)
+  // The log of --head names the newest commit only.
+  const c = ['a', 'b'].map((x) => ({ sha: x.repeat(40), subject: 'feat(a): ' + x })), at = (a, text) => F({ head: c[1].sha, commits: c, files: { [paths(a).out('final')]: text } })
+  const passed = (a, text) => !!final(a).done(at(a, text))
+  assert.deepEqual([passed(of('last'), 'bbbbbbb web=0 secs=1\nPASS'), passed(of('last'), 'aaaaaaa web=0 secs=1\nPASS')], [true, false], 'planted: a pass of an older commit')
+  assert.equal(passed(of(), 'bbbbbbb web=0 secs=1\nPASS'), false, 'planted: one tested commit passes for each commit')
+  // A correction is folded before the gate, and a new commit on the same tree goes back through it.
+  const last = of('last'), open = F({ commits: [c[0], { sha: c[1].sha, subject: 'fixup! feat(a): a' }] })
+  const n = next(upTo(last, 'final'), open, last)
+  assert.deepEqual([n.status, n.from], ['again', 'fold'], 'planted: the gate tests a fixup! commit')
+  assert.equal(next(upTo(last, 'pr'), F({ head: 'd'.repeat(40) }), last).status, 'again', 'planted: an untested HEAD opens the PR')
 })
 
 test('settings: a command with <part> runs once for each part in order, and a failure stops the chain', () => {
@@ -714,6 +733,32 @@ test('after the merge, a failed step goes on without the deleted branch, and it 
   const calls = (STATE) => { writeFileSync(rec, ''); spawnSync('bash', ['-c', cmd], { env: { PATH: dir + ':' + process.env.PATH, REC: rec, STATE } }); return readFileSync(rec, 'utf8').trim().split('\n') }
   assert.deepEqual(calls('OPEN'), ['view', 'merge', 'git switch'])
   assert.deepEqual(calls('MERGED'), ['view', 'git switch'])
+})
+
+test('the test after the merge runs only when main differs from the files that the last gate tested', (t) => {
+  const dir = scratch(t, 'run-state-tested-'), repo = join(dir, 'repo'), home = join(dir, 'home'), rec = join(dir, 'rec')
+  mkdirSync(repo); mkdirSync(join(home, '.claude/workflows/lib'), { recursive: true })
+  const git = repoAt(repo)
+  execFileSync('git', ['clone', '-q', '--bare', repo, join(dir, 'origin.git')])
+  git('remote', 'add', 'origin', join(dir, 'origin.git')); git('fetch', '-q'); git('branch', '-q', '-u', 'origin/main')
+  writeFileSync(join(home, '.claude/workflows/lib/gate.sh'), 'echo "gate $1" >> "$REC"\nexit "$GATE"\n')
+  writeFileSync(join(dir, 'gh'), '#!/bin/sh\n[ "$2" = view ] && echo MERGED\nexit 0\n', { mode: 0o755 })
+  const a = A({ approve: ['merge'] }), tree = git('rev-parse', 'HEAD^{tree}')
+  const land = (tested, GATE = '0') => {
+    writeFileSync(rec, '')
+    const cmd = view(steps(a).find((s) => s.id === 'land'), 'run', a, F({ tested })).cmd.replace(/ > tasks.*$/, '')
+    const r = spawnSync('bash', ['-c', cmd], { cwd: repo, encoding: 'utf8', env: { PATH: dir + ':' + process.env.PATH, HOME: home, REC: rec, GATE } })
+    return [r.status, readFileSync(rec, 'utf8').trim(), /no test runs/.test(r.stdout)]
+  }
+  assert.deepEqual(land(tree), [0, '', true], 'the same files: one line, no test')
+  assert.deepEqual(land('f'.repeat(40)), [0, 'gate --head', false], 'planted: another change reached main with the merge')
+  assert.deepEqual(land(undefined), [0, 'gate --head', false], 'planted: no gate of the run tested a tree')
+  assert.deepEqual(land(undefined, '1'), [1, 'gate --head', false], 'planted: a failed test of main ends with success')
+  // The tree is the one that a gate tested, not the head of the PR: a person can push and merge without the run.
+  const tested = (st) => gatherFacts(a, st, () => null, () => null).tested
+  const st = upTo(a, 'land')
+  st.steps['cr1-gate'].tree = 't7'; st.steps['cr2-gate'] = { ...st.steps['cr2-gate'], tree: 't9', skipped: true }
+  assert.deepEqual([tested(st), tested(S())], ['t7', undefined], 'planted: a skipped gate counts as a test')
 })
 
 test('the gate on a new tree drops the preview of the old one', () => {

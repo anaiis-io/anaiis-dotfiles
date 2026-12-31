@@ -101,7 +101,7 @@ export function loadConfig(text, where = CONFIG) {
   const c = json(text)
   if (!c || typeof c !== 'object' || Array.isArray(c)) bad(text == null ? 'no such file at the base commit; commit it to main first' : 'it is not a JSON object')
   const only = (o, keys, at) => { for (const k of Object.keys(o)) if (!keys.includes(k)) bad('unknown key ' + at + k) }
-  only(c, ['build', 'test', 'preview', 'release', 'merge', 'ci', 'private'], '')
+  only(c, ['build', 'test', 'preview', 'release', 'merge', 'ci', 'private', 'test_commits'], '')
   const r = c.release
   if (r !== undefined && (!r || typeof r !== 'object' || Array.isArray(r))) bad('release must be an object')
   if (r) only(r, ['before', 'deploy', 'check'], 'release.')
@@ -118,10 +118,11 @@ export function loadConfig(text, where = CONFIG) {
   }
   if (c.merge !== undefined && !['merge', 'squash'].includes(c.merge)) bad('merge must be merge or squash')
   if (c.ci !== undefined && typeof c.ci !== 'boolean') bad('ci must be true or false')
+  if (c.test_commits !== undefined && !['each', 'last'].includes(c.test_commits)) bad('test_commits must be each or last')
   if (c.private !== undefined && !(Array.isArray(c.private) && c.private.every((p) => typeof p === 'string' && /^[A-Za-z0-9._-]+(\/[A-Za-z0-9._-]+)*$/.test(p) && !p.split('/').some((x) => x === '.' || x === '..')))) bad('private must be a list of paths in the repo, with no . or ..')
   // A repo with one part needs no project and no part: no command asks for them.
   const all = Object.values(cmds).filter(Boolean).join(' ')
-  return { merge: 'merge', ci: false, private: [], ...c, project: all.includes('<project>'), parts: /<parts?>/.test(all) }
+  return { merge: 'merge', ci: false, private: [], test_commits: 'each', ...c, project: all.includes('<project>'), parts: /<parts?>/.test(all) }
 }
 
 // argv: the words after the command. Returns the run args and the command options. Throws UsageError.
@@ -219,8 +220,9 @@ const UNFOLDED = 'a correction waits for the fold'
 // command whose PASS holds only for the tree it ran on (the stale rule of next). repair: a FAIL gets a repair stage.
 // gated: a push or the merge. <head> in its command is the commit that next checked (view), so a commit that another
 // writer adds meanwhile does not leave with it. It sends only the tree of the last gate command that passed, and no unfolded correction
-// (the gated rules of next).
-// perCommit: a gate that tests each commit; its PASS holds only for the commits it saw, so a new HEAD reruns it.
+// (the gated rules of next). <tested> is the tree of that gate (view).
+// perCommit: the gate before the PR. It tests each commit, or HEAD only (test_commits). Its PASS holds only for the commits
+// it saw, so a new HEAD reruns it.
 // recheck: a commit after the last gate sends the run back to the step `local`, so every check before the PR sees it.
 // The same tree (only messages changed) goes back to the fold: CodeRabbit has read that code, and its reviews are few.
 // live: a check of the preview; it is no suite run, so it proves no tree for a push. retry: how often a step that
@@ -276,7 +278,7 @@ export function steps(a) {
     // The commits of the build stage stay; only a correction goes into its owner.
     { n: 8, id: 'fold', kind: 'script', cmd: `bash ${LIB}/fold.sh ${a.base} > ${P.out('fold')} 2>&1`, log: P.out('fold'), skip: (f) => !corrections(f).length, done: (f) => !corrections(f).length },
     // A repair is a correction too, so the fold runs again.
-    { n: 9, id: 'final', kind: 'script', cmd: gate('final', false), log: P.out('final'), repair: true, headBound: true, perCommit: true, onRepair: ['fold'], done: (f) => gatePass(f.files[P.out('final')], { commits: f.commits.map((c) => c.sha) }) },
+    { n: 9, id: 'final', kind: 'script', cmd: gate('final', c.test_commits === 'last'), log: P.out('final'), repair: true, headBound: true, perCommit: true, onRepair: ['fold'], done: (f) => gatePass(f.files[P.out('final')], c.test_commits === 'last' ? { head: f.head } : { commits: f.commits.map((x) => x.sha) }) },
     // After the gate, so a preview needs no second test run. Its output ends like the output of the gate (README.md).
     ...(c.preview ? [{ n: 10, id: 'e2e', kind: 'script', cmd: `${fill(c.preview, P.logs + '/e2e')} > ${P.out('e2e')} 2>&1`, log: P.out('e2e'), headBound: true, live: true, done: atHead('e2e') }] : []),
     { n: 11, id: 'pr-body', kind: 'agent', stage: 'pm', task: 'pr', done: has(P.prTitle, P.prBody) },
@@ -292,7 +294,9 @@ export function steps(a) {
     // private repo of a free plan with red checks, so the step itself refuses unless each check of the PR passed.
     // The merge cannot be undone, and it deletes the branch. When a later part of the step fails, the next run sees the
     // merged PR and does only the rest.
-    { n: 19, id: 'land', kind: 'script', gated: true, cmd: `{ { [ "$(gh pr view ${B} --json state --jq .state)" = MERGED ] || { ${c.ci ? `gh pr checks ${B} && ` : ''}gh pr merge ${B} --${c.merge} --match-head-commit <head> --delete-branch; }; } && git switch main && git pull --ff-only && bash ${LIB}/gate.sh --head ${a.base} ${P.logs}/land-gate${W}; } > ${P.out('land')} 2>&1`, log: P.out('land'), done: (f) => f.pr?.state === 'MERGED' },
+    // The test is left out only when main holds the very tree that the last gate tested. A person can push and merge without
+    // the run, so the head of the PR proves nothing.
+    { n: 19, id: 'land', kind: 'script', gated: true, cmd: `{ { [ "$(gh pr view ${B} --json state --jq .state)" = MERGED ] || { ${c.ci ? `gh pr checks ${B} && ` : ''}gh pr merge ${B} --${c.merge} --match-head-commit <head> --delete-branch; }; } && git switch main && git pull --ff-only && if [ "$(git log -1 --format=%T)" = "<tested>" ]; then echo "land: main holds the files that the last gate tested, so no test runs"; else bash ${LIB}/gate.sh --head ${a.base} ${P.logs}/land-gate${W}; fi; } > ${P.out('land')} 2>&1`, log: P.out('land'), done: (f) => f.pr?.state === 'MERGED' },
     ...(a.prod && c.release ? [
       ...(c.release.before ? [{ n: 20, id: 'rollback', kind: 'script', cmd: `${fill(c.release.before)} > ${P.out('rollback')} 2>&1`, log: P.out('rollback'), done: has(P.out('rollback')) }] : []),
       // Production gets only a clean main that holds the merge of this PR, whatever the checkout is at resume.
@@ -405,7 +409,8 @@ export function view(s, action, a, f) {
   const stage = action === 'repair' ? 'repair' : s.kind === 'script' ? 'script' : s.stage
   const v = { n: s.n, id: s.id, kind: action === 'repair' ? 'claude' : s.kind, action, stage, ...STAGE_MODELS[stage] }
   if (s.kind === 'script' && action !== 'repair') {
-    const cmd = f?.head ? s.cmd.replaceAll('<head>', f.head) : s.cmd
+    // A value that is not known stays a placeholder: no commit and no tree has that name.
+    const cmd = [['<head>', f?.head], ['<tested>', f?.tested]].reduce((c, [k, v]) => (v ? c.replaceAll(k, v) : c), s.cmd)
     if (cmd.includes("'")) throw new Error('step ' + s.id + ': a command must hold no single quote (it runs inside bash -c \'...\')')
     return { ...v, cmd, run: `cd ${a.main} && ( ${CLEAN} bash -c '${cmd}' ); ${CORE} mark ${flags(a)} --step ${s.id} --rc $?` }
   }
@@ -427,6 +432,7 @@ export function gatherFacts(a, st, ex, read) {
   const f = {
     head, tree: head && git('rev-parse', head + '^{tree}'), mainHead: git('rev-parse', '--verify', '-q', 'refs/heads/main'),
     commits: [], files: {}, onBase: false, pushed: false, upstream: null, pr: null, crCovered: [], unreplied: null,
+    tested: st.steps[lastGate(st, a)?.id]?.tree,
   }
   // git keeps this ref after each push and fetch of this machine. It needs no network, so a stage before the fold knows
   // it too, and a lookup that fails cannot make a published branch look unpublished.
